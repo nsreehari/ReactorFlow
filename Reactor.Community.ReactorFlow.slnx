@@ -1,0 +1,15 @@
+<Solution>
+  <Folder Name="/samples/">
+    <Project Path="samples/Reactor.Community.ReactorFlow.Sample/Reactor.Community.ReactorFlow.Sample.csproj">
+      <Platform Project="x64" />
+    </Project>
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/Reactor.Community.ReactorFlow/Reactor.Community.ReactorFlow.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Reactor.Community.ReactorFlow.Tests/Reactor.Community.ReactorFlow.Tests.csproj">
+      <Platform Project="x64" />
+    </Project>
+  </Folder>
+</Solution>

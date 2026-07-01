@@ -1,0 +1,177 @@
+using Reactor.Community.ReactorFlow;
+using Windows.Foundation;
+using Xunit;
+
+namespace Reactor.Community.ReactorFlow.Tests;
+
+public class ApplyNodeChangesTests
+{
+    private static IReadOnlyList<ReactorFlowNode> Nodes() => new List<ReactorFlowNode>
+    {
+        new("a", 0, 0, 100, 50),
+        new("b", 200, 100, 120, 60),
+        new("c", 400, 200, 80, 40),
+    };
+
+    [Fact]
+    public void PositionChange_UpdatesCoordinates()
+    {
+        var result = ReactorFlow.ApplyNodeChanges(
+            new[] { new ReactorFlowNodePositionChange("b", 320, 340) },
+            Nodes());
+
+        ReactorFlowNode b = result.Single(n => n.Id == "b");
+        Assert.Equal(320, b.X);
+        Assert.Equal(340, b.Y);
+    }
+
+    [Fact]
+    public void DimensionsChange_UpdatesSize()
+    {
+        var result = ReactorFlow.ApplyNodeChanges(
+            new[] { new ReactorFlowNodeDimensionsChange("a", 150, 90) },
+            Nodes());
+
+        ReactorFlowNode a = result.Single(n => n.Id == "a");
+        Assert.Equal(150, a.Width);
+        Assert.Equal(90, a.Height);
+    }
+
+    [Fact]
+    public void RemoveChange_DropsNode()
+    {
+        var result = ReactorFlow.ApplyNodeChanges(
+            new[] { new ReactorFlowNodeRemoveChange("b") },
+            Nodes());
+
+        Assert.Equal(2, result.Count);
+        Assert.DoesNotContain(result, n => n.Id == "b");
+    }
+
+    [Fact]
+    public void SelectChange_IsIgnored()
+    {
+        var original = Nodes();
+        var result = ReactorFlow.ApplyNodeChanges(
+            new[] { new ReactorFlowNodeSelectChange("a", true) },
+            original);
+
+        Assert.Equal(original.Count, result.Count);
+        Assert.Equal(original.Select(n => n.Id), result.Select(n => n.Id));
+    }
+
+    [Fact]
+    public void PreservesOriginalOrder()
+    {
+        var result = ReactorFlow.ApplyNodeChanges(
+            new[] { new ReactorFlowNodePositionChange("c", 10, 10) },
+            Nodes());
+
+        Assert.Equal(new[] { "a", "b", "c" }, result.Select(n => n.Id));
+    }
+
+    [Fact]
+    public void UnknownId_IsNoOp()
+    {
+        var original = Nodes();
+        var result = ReactorFlow.ApplyNodeChanges(
+            new[] { new ReactorFlowNodePositionChange("zzz", 1, 1) },
+            original);
+
+        Assert.Equal(original.Select(n => (n.Id, n.X, n.Y)), result.Select(n => (n.Id, n.X, n.Y)));
+    }
+}
+
+public class ApplyEdgeChangesTests
+{
+    private static IReadOnlyList<ReactorFlowEdge> Edges() => new List<ReactorFlowEdge>
+    {
+        new("e1", "a", "b"),
+        new("e2", "b", "c"),
+    };
+
+    [Fact]
+    public void RemoveChange_DropsEdge()
+    {
+        var result = ReactorFlow.ApplyEdgeChanges(
+            new[] { new ReactorFlowEdgeRemoveChange("e1") },
+            Edges());
+
+        Assert.Single(result);
+        Assert.Equal("e2", result[0].Id);
+    }
+
+    [Fact]
+    public void NoRemoval_ReturnsSameInstance()
+    {
+        var original = Edges();
+        var result = ReactorFlow.ApplyEdgeChanges(
+            new[] { new ReactorFlowEdgeSelectChange("e1", true) },
+            original);
+
+        Assert.Same(original, result);
+    }
+}
+
+public class FitViewTests
+{
+    [Fact]
+    public void EmptyNodes_ReturnsDefaultViewport()
+    {
+        var result = ReactorFlow.FitView(Array.Empty<ReactorFlowNode>(), new Size(800, 600));
+
+        Assert.Equal(0, result.X);
+        Assert.Equal(0, result.Y);
+        Assert.Equal(1, result.Zoom);
+    }
+
+    [Fact]
+    public void ZeroPane_ReturnsDefaultViewport()
+    {
+        var nodes = new[] { new ReactorFlowNode("a", 0, 0, 100, 50) };
+        var result = ReactorFlow.FitView(nodes, new Size(0, 0));
+
+        Assert.Equal(1, result.Zoom);
+    }
+
+    [Fact]
+    public void CentersContentInPane()
+    {
+        var nodes = new[]
+        {
+            new ReactorFlowNode("a", 100, 100, 100, 100),
+            new ReactorFlowNode("b", 300, 300, 100, 100),
+        };
+        var pane = new Size(800, 600);
+        var vp = ReactorFlow.FitView(nodes, pane, padding: 40);
+
+        // Content bounds: x [100,400], y [100,400] -> center world (250, 250).
+        double screenCenterX = (250 * vp.Zoom) + vp.X;
+        double screenCenterY = (250 * vp.Zoom) + vp.Y;
+
+        Assert.Equal(pane.Width / 2, screenCenterX, precision: 6);
+        Assert.Equal(pane.Height / 2, screenCenterY, precision: 6);
+    }
+
+    [Fact]
+    public void ClampsToMaxZoom_ForTinyContent()
+    {
+        var nodes = new[] { new ReactorFlowNode("a", 0, 0, 10, 10) };
+        var vp = ReactorFlow.FitView(nodes, new Size(800, 600), padding: 40, minZoom: 0.1, maxZoom: 2.0);
+
+        Assert.Equal(2.0, vp.Zoom, precision: 6);
+    }
+
+    [Fact]
+    public void ClampsToMinZoom_ForHugeContent()
+    {
+        var nodes = new[]
+        {
+            new ReactorFlowNode("a", 0, 0, 100, 100),
+            new ReactorFlowNode("b", 10000, 10000, 100, 100),
+        };
+        var vp = ReactorFlow.FitView(nodes, new Size(800, 600), padding: 40, minZoom: 0.25, maxZoom: 2.0);
+
+        Assert.Equal(0.25, vp.Zoom, precision: 6);
+    }
+}

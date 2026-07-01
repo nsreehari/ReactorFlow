@@ -1,0 +1,22 @@
+<Project>
+
+  <PropertyGroup>
+    <ReactorPackageVersion>0.1.0-preview.11</ReactorPackageVersion>
+    <WindowsAppSdkVersion>2.2.0</WindowsAppSdkVersion>
+
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+
+    <Authors>Reactor Community</Authors>
+    <Company>Reactor Community</Company>
+    <Product>Reactor.Community.ReactorFlow</Product>
+    <Copyright>Copyright (c) 2026 Reactor Community</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/nsreehari/ReactorFlow</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/nsreehari/ReactorFlow</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageTags>reactor;winui;reactflow;graph;canvas;nodes;edges;workflow</PackageTags>
+  </PropertyGroup>
+
+</Project>

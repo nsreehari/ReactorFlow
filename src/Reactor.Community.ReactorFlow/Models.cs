@@ -1,0 +1,298 @@
+using Microsoft.UI.Reactor;
+using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
+using Windows.UI;
+
+namespace Reactor.Community.ReactorFlow;
+
+/// <summary>
+/// Side of a node a handle/port attaches to. Mirrors React Flow's <c>Position</c>.
+/// </summary>
+public enum ReactorFlowPosition
+{
+    /// <summary>The top edge of the node.</summary>
+    Top,
+
+    /// <summary>The right edge of the node.</summary>
+    Right,
+
+    /// <summary>The bottom edge of the node.</summary>
+    Bottom,
+
+    /// <summary>The left edge of the node.</summary>
+    Left,
+}
+
+/// <summary>A corner a screen-space overlay (mini-map, controls, panel) anchors to.</summary>
+public enum ReactorFlowCorner
+{
+    /// <summary>Top-left corner.</summary>
+    TopLeft,
+
+    /// <summary>Top-right corner.</summary>
+    TopRight,
+
+    /// <summary>Bottom-left corner.</summary>
+    BottomLeft,
+
+    /// <summary>Bottom-right corner.</summary>
+    BottomRight,
+}
+
+/// <summary>Routing style for an edge, mapped onto a Reactor.Community.LeaderLine path.</summary>
+public enum ReactorFlowEdgeKind
+{
+    /// <summary>The default smooth (fluid) curve.</summary>
+    Default,
+
+    /// <summary>A single straight segment.</summary>
+    Straight,
+
+    /// <summary>Right-angle (orthogonal) segments.</summary>
+    Step,
+
+    /// <summary>Right-angle segments with rounded corners.</summary>
+    SmoothStep,
+
+    /// <summary>A simple bezier curve.</summary>
+    SimpleBezier,
+}
+
+/// <summary>
+/// The pan/zoom state of the surface, mirroring React Flow's <c>Viewport</c>.
+/// <paramref name="X"/>/<paramref name="Y"/> are the pane translation in screen pixels and
+/// <paramref name="Zoom"/> is the scale factor. The world transform is
+/// <c>translate(X, Y) scale(Zoom)</c>.
+/// </summary>
+public sealed record ReactorFlowViewport(double X = 0, double Y = 0, double Zoom = 1);
+
+/// <summary>
+/// A connection handle on a node. Declarative only: <paramref name="Position"/> plus
+/// <paramref name="Alignment"/> (0..1 along that side) fixes where the handle sits, so no
+/// live measurement is needed to route edges or start connections.
+/// </summary>
+public sealed record ReactorFlowPort(
+    string Id,
+    ReactorFlowPosition Position,
+    double Alignment = 0.5,
+    bool Hidden = false,
+    bool Connectable = true,
+    object? Data = null);
+
+/// <summary>
+/// A graph node as a pure data record. Visual content is produced by a renderer looked up
+/// from <see cref="ReactorFlowProps.NodeTypes"/> by <paramref name="Type"/>; the node itself
+/// carries only layout and behavior data.
+/// </summary>
+public sealed record ReactorFlowNode(
+    string Id,
+    double X,
+    double Y,
+    double Width,
+    double Height,
+    string Type = "default",
+    object? Data = null,
+    IReadOnlyList<ReactorFlowPort>? Ports = null,
+    bool Hidden = false,
+    bool Draggable = true,
+    bool Selectable = true);
+
+/// <summary>
+/// Context handed to a node renderer (React Flow's <c>NodeProps</c> analogue). Exposes the
+/// node data plus the live interaction state the surface owns.
+/// </summary>
+public sealed record ReactorFlowNodeContext(ReactorFlowNode Node, bool Selected, bool Dragging)
+{
+    /// <summary>The node's id.</summary>
+    public string Id => Node.Id;
+
+    /// <summary>The node's opaque payload.</summary>
+    public object? Data => Node.Data;
+
+    /// <summary>The node's declared width.</summary>
+    public double Width => Node.Width;
+
+    /// <summary>The node's declared height.</summary>
+    public double Height => Node.Height;
+}
+
+/// <summary>A directed edge between two nodes (optionally between specific ports).</summary>
+public sealed record ReactorFlowEdge(
+    string Id,
+    string Source,
+    string Target,
+    string? SourcePort = null,
+    string? TargetPort = null,
+    ReactorFlowEdgeKind Kind = ReactorFlowEdgeKind.Default,
+    string? Label = null,
+    bool Animated = false,
+    bool Hidden = false,
+    bool Selectable = true,
+    Color? Color = null,
+    double StrokeWidth = 2,
+    double CornerRadius = 0,
+    object? Data = null);
+
+/// <summary>
+/// A new connection produced by dragging from one port to another, mirroring React Flow's
+/// <c>Connection</c>. Surfaced through <see cref="ReactorFlowProps.OnConnect"/>; the consumer
+/// typically turns it into a <see cref="ReactorFlowEdge"/>.
+/// </summary>
+public sealed record ReactorFlowConnection(string Source, string? SourcePort, string Target, string? TargetPort);
+
+/// <summary>
+/// Base type for a node mutation reported through <see cref="ReactorFlowProps.OnNodesChange"/>,
+/// mirroring React Flow's <c>NodeChange</c>. Apply a batch with
+/// <see cref="ReactorFlow.ApplyNodeChanges"/>.
+/// </summary>
+public abstract record ReactorFlowNodeChange(string Id);
+
+/// <summary>A node was moved. <paramref name="Dragging"/> is true for intermediate updates.</summary>
+public sealed record ReactorFlowNodePositionChange(string Id, double X, double Y, bool Dragging = false)
+    : ReactorFlowNodeChange(Id);
+
+/// <summary>A node's measured size changed.</summary>
+public sealed record ReactorFlowNodeDimensionsChange(string Id, double Width, double Height)
+    : ReactorFlowNodeChange(Id);
+
+/// <summary>A node's selection state changed. Selection is surface state, not node data.</summary>
+public sealed record ReactorFlowNodeSelectChange(string Id, bool Selected)
+    : ReactorFlowNodeChange(Id);
+
+/// <summary>A node was removed.</summary>
+public sealed record ReactorFlowNodeRemoveChange(string Id)
+    : ReactorFlowNodeChange(Id);
+
+/// <summary>
+/// Base type for an edge mutation reported through <see cref="ReactorFlowProps.OnEdgesChange"/>.
+/// Apply a batch with <see cref="ReactorFlow.ApplyEdgeChanges"/>.
+/// </summary>
+public abstract record ReactorFlowEdgeChange(string Id);
+
+/// <summary>An edge's selection state changed.</summary>
+public sealed record ReactorFlowEdgeSelectChange(string Id, bool Selected)
+    : ReactorFlowEdgeChange(Id);
+
+/// <summary>An edge was removed.</summary>
+public sealed record ReactorFlowEdgeRemoveChange(string Id)
+    : ReactorFlowEdgeChange(Id);
+
+/// <summary>
+/// The resolved surface palette, honoring the active Reactor light/dark scheme. Published on
+/// <see cref="ReactorFlowContext"/> so custom node renderers and overlays share one palette.
+/// </summary>
+public sealed record ReactorFlowTheme(
+    Color Canvas,
+    Color Surface,
+    Color SurfaceStroke,
+    Color Accent,
+    Color Subtle,
+    Color Text,
+    Color MiniViewport)
+{
+    /// <summary>Resolves the palette for the given theme via Reactor's <c>ThemeRef</c> tokens.</summary>
+    public static ReactorFlowTheme Resolve(bool isDark)
+    {
+        Color canvas = C(
+            "SolidBackgroundFillColorBaseBrush",
+            isDark,
+            isDark ? Color.FromArgb(255, 32, 32, 32) : Color.FromArgb(255, 243, 243, 243));
+        Color accent = C("AccentFillColorDefaultBrush", isDark, Color.FromArgb(255, 92, 107, 192));
+        Color surface = C(
+            "CardBackgroundFillColorDefaultBrush",
+            isDark,
+            isDark ? Color.FromArgb(255, 43, 43, 43) : Color.FromArgb(255, 251, 251, 251));
+        Color surfaceStroke = C(
+            "CardStrokeColorDefaultBrush",
+            isDark,
+            isDark ? Color.FromArgb(255, 70, 70, 70) : Color.FromArgb(255, 214, 214, 214));
+        Color text = C(
+            "TextFillColorPrimaryBrush",
+            isDark,
+            isDark ? Color.FromArgb(255, 245, 245, 245) : Color.FromArgb(255, 30, 30, 30));
+        Color subtleBase = C("TextFillColorSecondaryBrush", isDark, Color.FromArgb(255, 150, 150, 150));
+        Color subtle = Color.FromArgb(60, subtleBase.R, subtleBase.G, subtleBase.B);
+        Color miniViewport = Color.FromArgb(56, accent.R, accent.G, accent.B);
+        return new ReactorFlowTheme(canvas, surface, surfaceStroke, accent, subtle, text, miniViewport);
+    }
+
+    private static Color C(string resourceKey, bool isDark, Color fallback)
+        => ThemeRef.Resolve(resourceKey, isDark) is SolidColorBrush brush ? brush.Color : fallback;
+}
+
+/// <summary>
+/// Value the surface publishes to every descendant it renders (nodes and overlays) through
+/// <see cref="ReactorFlowContext.Current"/>. This is the declarative analogue of React Flow's
+/// store/<c>useReactFlow</c>: composable children read live state and issue viewport commands via
+/// <c>UseContext(ReactorFlowContext.Current)</c> without prop drilling.
+/// </summary>
+public sealed record ReactorFlowContextValue(
+    bool IsDark,
+    ReactorFlowViewport Viewport,
+    Size PaneSize,
+    IReadOnlyList<ReactorFlowNode> Nodes,
+    ReactorFlowTheme Theme,
+    Action<ReactorFlowViewport> SetViewport,
+    Action ZoomIn,
+    Action ZoomOut,
+    Action FitView);
+
+/// <summary>Ambient context flowed from <see cref="ReactorFlow"/> to the elements it renders.</summary>
+public static class ReactorFlowContext
+{
+    /// <summary>The current surface state and viewport commands, readable by any descendant.</summary>
+    public static readonly Context<ReactorFlowContextValue> Current = new(new ReactorFlowContextValue(
+        IsDark: false,
+        Viewport: new ReactorFlowViewport(),
+        PaneSize: new Size(0, 0),
+        Nodes: Array.Empty<ReactorFlowNode>(),
+        Theme: ReactorFlowTheme.Resolve(false),
+        SetViewport: _ => { },
+        ZoomIn: () => { },
+        ZoomOut: () => { },
+        FitView: () => { }));
+}
+
+/// <summary>
+/// Behavioral options for a <see cref="ReactorFlow"/> surface. Visual chrome (background,
+/// mini-map, controls, panels) is composed as children via
+/// <see cref="ReactorFlowProps.Background"/> / <see cref="ReactorFlowProps.Overlays"/>, not
+/// toggled here.
+/// </summary>
+public sealed record ReactorFlowOptions(
+    double MinZoom = 0.3,
+    double MaxZoom = 2.0,
+    bool PanOnDrag = true,
+    bool ZoomOnScroll = true,
+    bool ShowPortHandles = true,
+    bool ShowEdgeLabels = true,
+    double PortHandleSize = 10,
+    double NodeCornerRadius = 12,
+    double ZoomStep = 1.15,
+    double ConnectThreshold = 24);
+
+/// <summary>
+/// Props for <see cref="ReactorFlow"/>. Follows React Flow's public vocabulary: data-only
+/// nodes/edges, a type -> renderer registry (<see cref="NodeTypes"/>), a controlled
+/// <see cref="Viewport"/>, change callbacks paired with
+/// <see cref="ReactorFlow.ApplyNodeChanges"/>/<see cref="ReactorFlow.ApplyEdgeChanges"/>,
+/// interactive connect via <see cref="OnConnect"/>, and composable chrome supplied through
+/// <see cref="Background"/> / <see cref="Overlays"/> (e.g. <see cref="ReactorFlow.Background"/>,
+/// <see cref="ReactorFlow.MiniMap"/>, <see cref="ReactorFlow.Controls"/>,
+/// <see cref="ReactorFlow.Panel"/>). Leave <see cref="Viewport"/> null for an uncontrolled
+/// surface that owns its own pan/zoom.
+/// </summary>
+public sealed record ReactorFlowProps(
+    IReadOnlyList<ReactorFlowNode> Nodes,
+    IReadOnlyList<ReactorFlowEdge> Edges,
+    IReadOnlyDictionary<string, Func<ReactorFlowNodeContext, Element>>? NodeTypes = null,
+    ReactorFlowViewport? Viewport = null,
+    Action<ReactorFlowViewport>? OnViewportChange = null,
+    Action<IReadOnlyList<ReactorFlowNodeChange>>? OnNodesChange = null,
+    Action<IReadOnlyList<ReactorFlowEdgeChange>>? OnEdgesChange = null,
+    Action<string>? OnNodeClick = null,
+    Action<ReactorFlowConnection>? OnConnect = null,
+    Element? Background = null,
+    IReadOnlyList<Element>? Overlays = null,
+    ReactorFlowOptions? Options = null);
