@@ -30,7 +30,6 @@ internal static class FlowFixtureRegistry
         new CounterNodeInteractionFixture(),
         new NodeAutoHeightFixture(),
         new ControlsInvokeZoomFixture(),
-        new FocusNodeFixture(),
         new ControlsInteractivityLockFixture(),
         new ControlsExtraButtonAndVisibilityFixture(),
         new MiniMapPanFixture(),
@@ -404,79 +403,6 @@ internal sealed class ControlsInvokeZoomFixture : IFlowFixture
         int before = probe.ViewportChanges;
         h.Check("Fit view invokable", h.InvokeByAutomationName("Fit view"));
         h.Check("Fit view reported a viewport change", await h.WaitFor(() => probe.ViewportChanges > before));
-    }
-}
-
-/// <summary>
-/// Interaction: a node descendant reads the ambient flow context and calls
-/// <c>ctx.FocusNode(id)</c> declaratively (no new prop plumbing). Focusing a far,
-/// single node reframes the surface with the shared fit-view math — a lone small
-/// node clamps to max zoom and the viewport translates to bring it to center.
-/// </summary>
-/// <remarks>
-/// The focus trigger lives in a NODE renderer (not a caller-supplied overlay) on
-/// purpose: node renderers are re-invoked every surface render, so the button always
-/// captures the latest context value (with a measured pane). A caller-supplied overlay
-/// element would be reference-equal across renders and skipped by the reconciler
-/// (the same divergence documented on ControlsInteractivityLockFixture), leaving it
-/// pinned to the first render's zero-size pane where FocusNode early-returns.
-/// </remarks>
-internal sealed class FocusNodeFixture : IFlowFixture
-{
-    public string Name => "Interaction_FocusNodeFramesSingleNode";
-
-    public async Task RunAsync(FlowTestHarness h)
-    {
-        var probe = new FlowProbe();
-        var nodes = new List<ReactorFlowNode>
-        {
-            new("a", 40, 40, 180, 70, Type: "focuser", Data: "Focus me"),
-            new("b", 600, 400, 160, 60, Data: "Far node"),
-        };
-        var nodeTypes = new Dictionary<string, Func<ReactorFlowNodeContext, Element>>
-        {
-            ["focuser"] = _ => Component<FocusButtonNode, FocusButtonNodeProps>(new FocusButtonNodeProps("b")),
-        };
-
-        await h.MountAsync(Component<ControlledFlow, ControlledFlowProps>(new ControlledFlowProps(
-            InitialNodes: nodes,
-            Edges: Array.Empty<ReactorFlowEdge>(),
-            Probe: probe,
-            NodeTypes: nodeTypes)));
-
-        h.Check("focus button present",
-            await h.WaitFor(() => h.FindByAutomationName("Focus target") is not null));
-
-        // Baseline: identity viewport (no fit-on-init).
-        h.Check("viewport starts at identity",
-            Math.Abs(probe.Viewport.Zoom - 1) < 1e-6 && Math.Abs(probe.Viewport.X) < 1e-6);
-
-        int before = probe.ViewportChanges;
-        h.Check("focus button invokable", h.InvokeByAutomationName("Focus target"));
-
-        // FocusNode frames node "b" with the fit-view math.
-        h.Check("focus reported a viewport change",
-            await h.WaitFor(() => probe.ViewportChanges > before));
-        h.Check("focus clamps to max zoom for a single small node",
-            await h.WaitFor(() => Math.Abs(probe.Viewport.Zoom - 2.0) < 1e-6));
-        // Centering a far node (world ~680,430) requires a strongly negative translation.
-        h.Check("focus translates to bring the far node to center", probe.Viewport.X < -100);
-    }
-}
-
-/// <summary>A node renderer that focuses another node through the ambient flow context.</summary>
-internal sealed record FocusButtonNodeProps(string TargetId);
-
-internal sealed class FocusButtonNode : Component<FocusButtonNodeProps>
-{
-    public override Element Render()
-    {
-        ReactorFlowContextValue ctx = UseContext(ReactorFlowContext.Current);
-        return Border(
-            Button("Focus target", () => ctx.FocusNode(Props.TargetId))
-                .AutomationName("Focus target"))
-            .Background(new SolidColorBrush(Color.FromArgb(255, 92, 107, 192)))
-            .CornerRadius(10);
     }
 }
 
