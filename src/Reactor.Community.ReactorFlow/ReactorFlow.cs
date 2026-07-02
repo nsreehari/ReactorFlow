@@ -179,21 +179,6 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
             CommitViewport(FitCore(boxes.Values, paneSize, 40, options.MinZoom, options.MaxZoom));
         }
 
-        void DoFocusNode(string nodeId)
-        {
-            if (paneSize.Width <= 0 || paneSize.Height <= 0)
-            {
-                return;
-            }
-
-            if (!boxes.TryGetValue(nodeId, out FlowBox? box))
-            {
-                return;
-            }
-
-            CommitViewport(FitView(new[] { box.Node with { X = box.X, Y = box.Y } }, paneSize, 40, options.MinZoom, options.MaxZoom));
-        }
-
         UseEffect(
             () =>
             {
@@ -262,7 +247,6 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
             effectiveNodes,
             theme,
             CommitViewport,
-            DoFocusNode,
             () => DoZoom(options.ZoomStep),
             () => DoZoom(1 / options.ZoomStep),
             DoFitView,
