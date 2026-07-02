@@ -67,8 +67,13 @@ public sealed class MyBoard : Component
 | `getConnectedEdges(node, edges)` | `ReactorFlow.GetConnectedEdges(nodeId, edges)` |
 | `screenToFlowPosition` / `flowToScreenPosition` | `ReactorFlow.ScreenToFlowPosition` / `FlowToScreenPosition` |
 | `onReconnect` / `reconnectEdge` | `OnReconnect` / `ReactorFlow.ReconnectEdge(edgeId, connection, edges)` |
+| `toObject()` / layout-persistence recipe | `ctx.UsePersistedFlowLayout(persisted, baseNodes, onCommit, seed?)` |
 | `edgeTypes` | `EdgeTypes` (`Func<ReactorFlowEdgeContext, Element>` per key) |
 | `<BaseEdge />` | `ReactorFlow.BaseEdge(ctx, …)` |
+| `<EdgeLabelRenderer />` | `ReactorFlow.EdgeLabelRenderer(ctx, content, offsetX?, offsetY?)` |
+| `getBezierPath` / `getSmoothStepPath` / `getStraightPath` | `ReactorFlow.GetBezierPath` / `GetSmoothStepPath` / `GetStepPath` / `GetStraightPath` |
+| `getIntersectingNodes` / `isNodeIntersecting` | `ReactorFlow.GetIntersectingNodes` / `IsNodeIntersecting` |
+| `colorMode="light" / "dark" / "system"` | `ReactorFlowOptions.ColorMode` |
 | `MarkerType.Arrow` / `ArrowClosed` | `ReactorFlowEdgeMarker` on `ReactorFlowEdge.MarkerStart` / `MarkerEnd` |
 | `snapToGrid` / `snapGrid` | `ReactorFlowOptions.SnapToGrid` / `SnapGridSize` |
 | `onlyRenderVisibleElements` | `ReactorFlowOptions.OnlyRenderVisibleElements` |
@@ -136,6 +141,47 @@ Beyond `OnNodeClick` / `OnEdgeClick`, ReactorFlow raises the full React Flow int
 ### Coordinate helpers
 
 `ReactorFlow.ScreenToFlowPosition(point, viewport)` and `FlowToScreenPosition(point, viewport)` convert between pane-relative screen points and world/flow coordinates — the React Flow `screenToFlowPosition` / `flowToScreenPosition` pair — for hit-testing, drop targets, or placing new nodes under the pointer.
+
+### Deriving edges from ports
+
+Instead of maintaining a separate edge list, you can declare a node's outgoing connections on its ports and let ReactorFlow build the edges. Add `ReactorFlowPortLink(target, targetPort, label?, animated?)` entries to a `ReactorFlowPort.Links`, then call `ReactorFlow.DeriveEdges(nodes)`:
+
+```csharp
+var nodes = new List<ReactorFlowNode>
+{
+    new("a", 0, 0, 120, 60, Ports: new[]
+    {
+        new ReactorFlowPort("out", ReactorFlowPosition.Right,
+            Links: new[] { new ReactorFlowPortLink("b", "in", Label: "next") }),
+    }),
+    new("b", 240, 0, 120, 60, Ports: new[] { new ReactorFlowPort("in", ReactorFlowPosition.Left) }),
+};
+
+var edges = ReactorFlow.DeriveEdges(nodes); // one edge: "a:out->b:in"
+```
+
+Edge ids are deterministic (`"{node}:{port}->{target}:{targetPort}"`) and each edge is wired source-port to target-port, so it routes and anchors exactly like an authored edge.
+
+### Persisting layout
+
+`ctx.UsePersistedFlowLayout(persisted, baseNodes, onCommit, seed?)` restores and persists just the runtime-mutable layout — every node's position and size plus the viewport — so the exact arrangement replays later on the same or another machine. Everything else about a node (type, data, ports, parent) is reconstructed from `baseNodes` and is not persisted. Spread the result onto `ReactorFlowProps`:
+
+```csharp
+var layout = ctx.UsePersistedFlowLayout(
+    persisted: loadedBlob,           // JSON string previously stored, or null
+    baseNodes: seedNodes,            // authoritative graph (memoized)
+    onCommit: blob => Save(blob),    // called on drag-stop / resize / pan-zoom
+    seed: n => (n.X, n.Y));          // placement for nodes new to the blob
+
+return Component<ReactorFlow, ReactorFlowProps>(new(
+    Nodes: layout.Nodes,
+    Edges: edges,
+    Viewport: layout.Viewport,
+    OnNodesChange: layout.OnNodesChange,
+    OnViewportChange: layout.OnViewportChange));
+```
+
+Commits fire when a drag ends (not on every intermediate frame). The hook is a `RenderContext` extension, so call it from a function component (`Func(ctx => …)`) or forward a render context.
 
 ## Selection & editing
 

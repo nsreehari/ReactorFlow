@@ -52,7 +52,13 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
     public override Element Render()
     {
         ReactorFlowOptions options = Props.Options ?? new ReactorFlowOptions();
-        bool isDark = UseIsDarkTheme();
+        bool systemDark = UseIsDarkTheme();
+        bool isDark = options.ColorMode switch
+        {
+            ReactorFlowColorMode.Light => false,
+            ReactorFlowColorMode.Dark => true,
+            _ => systemDark,
+        };
         ReactorFlowTheme theme = ReactorFlowTheme.Resolve(isDark);
 
         (ReactorFlowViewport internalViewport, Action<ReactorFlowViewport> setInternalViewport) =
@@ -1076,6 +1082,164 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
         string nodeId,
         IReadOnlyList<ReactorFlowEdge> edges)
         => edges.Where(e => e.Source == nodeId || e.Target == nodeId).ToList();
+
+    /// <summary>
+    /// Derives the edge list from node topology: every <see cref="ReactorFlowPort.Links"/> entry on
+    /// a node's ports becomes a <see cref="ReactorFlowEdge"/>. Use this when the graph declares its
+    /// connections on the ports themselves instead of maintaining a separate edge list. Edge ids are
+    /// deterministic — <c>"{nodeId}:{portId}-&gt;{targetId}:{targetPortId}"</c> — and each edge is
+    /// wired source-port to target-port so <see cref="ReactorFlow"/> routes and anchors it the same
+    /// way as any authored edge. Ports without links (and nodes without ports) contribute nothing.
+    /// </summary>
+    public static IReadOnlyList<ReactorFlowEdge> DeriveEdges(IReadOnlyList<ReactorFlowNode> nodes)
+    {
+        var edges = new List<ReactorFlowEdge>();
+        foreach (ReactorFlowNode node in nodes)
+        {
+            if (node.Ports is null)
+            {
+                continue;
+            }
+
+            foreach (ReactorFlowPort port in node.Ports)
+            {
+                if (port.Links is null)
+                {
+                    continue;
+                }
+
+                foreach (ReactorFlowPortLink link in port.Links)
+                {
+                    edges.Add(new ReactorFlowEdge(
+                        Id: $"{node.Id}:{port.Id}->{link.Target}:{link.TargetPort}",
+                        Source: node.Id,
+                        Target: link.Target,
+                        SourcePort: port.Id,
+                        TargetPort: link.TargetPort,
+                        Label: link.Label,
+                        Animated: link.Animated));
+                }
+            }
+        }
+
+        return edges;
+    }
+
+    /// <summary>
+    /// Computes the edge path for <paramref name="kind"/> between two anchor points — the dispatcher
+    /// behind <see cref="GetBezierPath"/> / <see cref="GetSmoothStepPath"/> / <see cref="GetStepPath"/>
+    /// / <see cref="GetStraightPath"/> (React Flow's <c>getBezierPath</c> family). The returned
+    /// geometry is freshly allocated, so it may be attached to a single <c>Path</c>.
+    /// </summary>
+    public static ReactorFlowEdgePath GetEdgePath(
+        ReactorFlowEdgeKind kind,
+        Point source,
+        ReactorFlowPosition sourceSide,
+        Point target,
+        ReactorFlowPosition targetSide,
+        double cornerRadius = 0)
+    {
+        ReactorFlowEdgeGeometry.Built built = ReactorFlowEdgeGeometry.Build(kind, source, sourceSide, target, targetSide, cornerRadius);
+        return new ReactorFlowEdgePath(built.Geometry, built.Mid, built.Tip, built.EndDir);
+    }
+
+    /// <summary>Computes a bezier edge path between two anchor points — React Flow's <c>getBezierPath</c>.</summary>
+    public static ReactorFlowEdgePath GetBezierPath(Point source, ReactorFlowPosition sourceSide, Point target, ReactorFlowPosition targetSide)
+        => GetEdgePath(ReactorFlowEdgeKind.Default, source, sourceSide, target, targetSide);
+
+    /// <summary>
+    /// Computes a rounded orthogonal edge path between two anchor points — React Flow's
+    /// <c>getSmoothStepPath</c>. <paramref name="cornerRadius"/> is the corner rounding.
+    /// </summary>
+    public static ReactorFlowEdgePath GetSmoothStepPath(Point source, ReactorFlowPosition sourceSide, Point target, ReactorFlowPosition targetSide, double cornerRadius = 16)
+        => GetEdgePath(ReactorFlowEdgeKind.SmoothStep, source, sourceSide, target, targetSide, cornerRadius);
+
+    /// <summary>
+    /// Computes a square (non-rounded) orthogonal edge path between two anchor points — React Flow's
+    /// <c>getSmoothStepPath</c> with <c>borderRadius: 0</c>.
+    /// </summary>
+    public static ReactorFlowEdgePath GetStepPath(Point source, ReactorFlowPosition sourceSide, Point target, ReactorFlowPosition targetSide)
+        => GetEdgePath(ReactorFlowEdgeKind.Step, source, sourceSide, target, targetSide);
+
+    /// <summary>Computes a straight edge path between two anchor points — React Flow's <c>getStraightPath</c>.</summary>
+    public static ReactorFlowEdgePath GetStraightPath(Point source, Point target)
+        => GetEdgePath(ReactorFlowEdgeKind.Straight, source, ReactorFlowPosition.Right, target, ReactorFlowPosition.Left);
+
+    /// <summary>
+    /// Positions custom label/interactive content at an edge's geometric midpoint (world
+    /// coordinates) — the WinUI counterpart of React Flow's <c>&lt;EdgeLabelRenderer&gt;</c>. Compose
+    /// it inside a custom edge renderer alongside <see cref="BaseEdge"/>; unlike an SVG label the
+    /// <paramref name="content"/> is a live element, so buttons and inputs inside it are interactive.
+    /// The midpoint tracks the edge's routing style (bezier / step / smooth-step / straight), not just
+    /// the straight-line center.
+    /// </summary>
+    public static Element EdgeLabelRenderer(ReactorFlowEdgeContext ctx, Element content, double offsetX = 0, double offsetY = 0)
+    {
+        ReactorFlowEdgeGeometry.Built built = ReactorFlowEdgeGeometry.Build(
+            ctx.Edge.Kind,
+            new Point(ctx.SourceX, ctx.SourceY),
+            ctx.SourceSide,
+            new Point(ctx.TargetX, ctx.TargetY),
+            ctx.TargetSide,
+            ctx.Edge.CornerRadius);
+        return content.Canvas(built.Mid.X + offsetX, built.Mid.Y + offsetY);
+    }
+
+    /// <summary>
+    /// Returns the nodes whose (absolute) bounds intersect <paramref name="node"/>'s bounds — React
+    /// Flow's <c>getIntersectingNodes</c>. Positions are flattened through the parent chain, so
+    /// sub-flow children compare in world space. When <paramref name="partially"/> is <c>true</c> any
+    /// overlap counts; when <c>false</c> a node counts only if it is fully contained within
+    /// <paramref name="node"/>. The node itself and hidden nodes are excluded.
+    /// </summary>
+    public static IReadOnlyList<ReactorFlowNode> GetIntersectingNodes(
+        ReactorFlowNode node,
+        IReadOnlyList<ReactorFlowNode> nodes,
+        bool partially = true)
+    {
+        Rect area = AbsoluteRect(node, nodes);
+        var result = new List<ReactorFlowNode>();
+        foreach (ReactorFlowNode other in nodes)
+        {
+            if (other.Id == node.Id || other.Hidden)
+            {
+                continue;
+            }
+
+            Rect otherRect = AbsoluteRect(other, nodes);
+            if (partially ? RectsIntersect(area, otherRect) : RectContains(area, otherRect))
+            {
+                result.Add(other);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Tests whether <paramref name="node"/>'s (absolute) bounds intersect the world-space
+    /// <paramref name="area"/> — React Flow's <c>isNodeIntersecting</c>. When
+    /// <paramref name="partially"/> is <c>true</c> any overlap counts; when <c>false</c> the node must
+    /// be fully contained within <paramref name="area"/>.
+    /// </summary>
+    public static bool IsNodeIntersecting(
+        ReactorFlowNode node,
+        Rect area,
+        IReadOnlyList<ReactorFlowNode> nodes,
+        bool partially = true)
+    {
+        Rect nodeRect = AbsoluteRect(node, nodes);
+        return partially ? RectsIntersect(area, nodeRect) : RectContains(area, nodeRect);
+    }
+
+    private static Rect AbsoluteRect(ReactorFlowNode node, IReadOnlyList<ReactorFlowNode> nodes)
+    {
+        (double x, double y) = GetAbsolutePosition(node.Id, nodes);
+        return new Rect(x, y, Math.Max(0, node.Width), Math.Max(0, node.Height));
+    }
+
+    private static bool RectContains(Rect outer, Rect inner) =>
+        outer.Left <= inner.Left && outer.Top <= inner.Top && outer.Right >= inner.Right && outer.Bottom >= inner.Bottom;
 
     /// <summary>
     /// Converts a screen (pane-relative) point into world/flow coordinates for the given

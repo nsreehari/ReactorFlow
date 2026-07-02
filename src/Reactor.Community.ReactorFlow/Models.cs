@@ -79,6 +79,23 @@ public enum ReactorFlowEdgeMarker
 }
 
 /// <summary>
+/// How a <see cref="ReactorFlow"/> surface picks its light/dark palette — React Flow's
+/// <c>colorMode</c>. <see cref="System"/> follows the active Reactor theme; <see cref="Light"/> and
+/// <see cref="Dark"/> force a palette regardless of the system theme.
+/// </summary>
+public enum ReactorFlowColorMode
+{
+    /// <summary>Follow the active Reactor light/dark theme (the default).</summary>
+    System,
+
+    /// <summary>Always use the light palette.</summary>
+    Light,
+
+    /// <summary>Always use the dark palette.</summary>
+    Dark,
+}
+
+/// <summary>
 /// The pan/zoom state of the surface, mirroring React Flow's <c>Viewport</c>.
 /// <paramref name="X"/>/<paramref name="Y"/> are the pane translation in screen pixels and
 /// <paramref name="Zoom"/> is the scale factor. The world transform is
@@ -87,9 +104,25 @@ public enum ReactorFlowEdgeMarker
 public sealed record ReactorFlowViewport(double X = 0, double Y = 0, double Zoom = 1);
 
 /// <summary>
+/// A declared connection from one port to another node's port. Attach these to a
+/// <see cref="ReactorFlowPort.Links"/> list to describe graph topology on the ports themselves,
+/// then let <see cref="ReactorFlow.DeriveEdges"/> turn them into edges instead of maintaining a
+/// separate edge list. <paramref name="Target"/> is the destination node id and
+/// <paramref name="TargetPort"/> its port id; <paramref name="Label"/> and
+/// <paramref name="Animated"/> flow onto the derived <see cref="ReactorFlowEdge"/>.
+/// </summary>
+public sealed record ReactorFlowPortLink(
+    string Target,
+    string TargetPort,
+    string? Label = null,
+    bool Animated = false);
+
+/// <summary>
 /// A connection handle on a node. Declarative only: <paramref name="Position"/> plus
 /// <paramref name="Alignment"/> (0..1 along that side) fixes where the handle sits, so no
-/// live measurement is needed to route edges or start connections.
+/// live measurement is needed to route edges or start connections. Optionally declare outgoing
+/// <paramref name="Links"/> so <see cref="ReactorFlow.DeriveEdges"/> can build the edge list from
+/// node topology.
 /// </summary>
 public sealed record ReactorFlowPort(
     string Id,
@@ -97,7 +130,8 @@ public sealed record ReactorFlowPort(
     double Alignment = 0.5,
     bool Hidden = false,
     bool Connectable = true,
-    object? Data = null);
+    object? Data = null,
+    IReadOnlyList<ReactorFlowPortLink>? Links = null);
 
 /// <summary>
 /// A graph node as a pure data record. Visual content is produced by a renderer looked up
@@ -182,6 +216,21 @@ public sealed record ReactorFlowEdgeContext(
     /// <summary>The midpoint between the source and target anchors, in world coordinates.</summary>
     public (double X, double Y) Center => ((SourceX + TargetX) / 2, (SourceY + TargetY) / 2);
 }
+
+/// <summary>
+/// A computed edge path — the result of <see cref="ReactorFlow.GetBezierPath"/> /
+/// <see cref="ReactorFlow.GetSmoothStepPath"/> / <see cref="ReactorFlow.GetStepPath"/> /
+/// <see cref="ReactorFlow.GetStraightPath"/> (React Flow's <c>getBezierPath</c> family). Attach
+/// <paramref name="Geometry"/> to a single <c>Path</c> (a geometry binds to one path only) and place
+/// a label at <paramref name="LabelPosition"/>. <paramref name="Tip"/> and
+/// <paramref name="EndDirection"/> give the target-end point and its outgoing unit direction for
+/// drawing a custom arrow head.
+/// </summary>
+public sealed record ReactorFlowEdgePath(
+    Geometry Geometry,
+    Point LabelPosition,
+    Point Tip,
+    (double X, double Y) EndDirection);
 
 /// <summary>
 /// A new connection produced by dragging from one port to another, mirroring React Flow's
@@ -334,7 +383,8 @@ public sealed record ReactorFlowOptions(
     bool OnlyRenderVisibleElements = false,
     double VirtualizationMargin = 200,
     bool SelectionOnDrag = false,
-    bool EdgesReconnectable = true);
+    bool EdgesReconnectable = true,
+    ReactorFlowColorMode ColorMode = ReactorFlowColorMode.System);
 
 /// <summary>
 /// Props for <see cref="ReactorFlow"/>. Follows React Flow's public vocabulary: data-only

@@ -15,11 +15,133 @@ using static Microsoft.UI.Reactor.Factories;
 
 ReactorApp.Run<SampleApp>("Reactor.Community.ReactorFlow", width: 1040, height: 720);
 
+// Shell: a two-mode switch. "Editor" is the full getting-started board; "Persistence" is a smaller
+// board that demonstrates the two topology/persistence helpers — ReactorFlow.DeriveEdges (edges built
+// from each port's Links) and the UsePersistedFlowLayout hook (node positions/sizes + viewport restored
+// from, and written back to, a blob held by the shell). Because UsePersistedFlowLayout is a RenderContext
+// extension, the persistence board is a function component (Memo(ctx => …)) whose hook-bearing body lives
+// in PersistenceScreen.Render. The shell keeps the layout blob so it survives switching boards — drag a
+// node, switch to Editor and back, and the arrangement is restored.
 internal sealed class SampleApp : Component
 {
-    private static readonly Color Indigo = Color.FromArgb(255, 92, 107, 192);
-    private static readonly Color Teal = Color.FromArgb(255, 0, 150, 136);
-    private static readonly Color Rose = Color.FromArgb(255, 216, 76, 112);
+    public override Element Render()
+    {
+        (string mode, Action<string> setMode) = UseState("editor");
+        (string? persisted, Action<string?> setPersisted) = UseState<string?>(null);
+
+        Element board = mode == "persistence"
+            ? Memo(ctx => PersistenceScreen.Render(ctx, persisted, blob => setPersisted(blob)))
+            : Component<EditorBoard>();
+
+        return Grid(
+            new[] { GridSize.Star() },
+            new[] { GridSize.Auto, GridSize.Star() },
+            ModeBar(mode, setMode, persisted).Grid(row: 0),
+            board.Grid(row: 1));
+    }
+
+    private static Element ModeBar(string mode, Action<string> setMode, string? persisted)
+        => Border(
+            HStack(10,
+                TextBlock("ReactorFlow samples")
+                    .FontSize(14)
+                    .Foreground(new SolidColorBrush(Colors.White))
+                    .VAlign(Microsoft.UI.Xaml.VerticalAlignment.Center),
+                ModeButton("Editor", "editor", mode, setMode),
+                ModeButton("Persistence + DeriveEdges", "persistence", mode, setMode),
+                TextBlock(mode == "persistence"
+                        ? (string.IsNullOrEmpty(persisted)
+                            ? "layout: drag a node to persist"
+                            : $"layout: {persisted!.Length} B persisted (survives board switch)")
+                        : "the full editor board")
+                    .FontSize(11)
+                    .Foreground(new SolidColorBrush(Color.FromArgb(255, 130, 200, 255)))
+                    .VAlign(Microsoft.UI.Xaml.VerticalAlignment.Center))
+                .Margin(14, 8))
+            .Background(new SolidColorBrush(Color.FromArgb(255, 30, 30, 36)));
+
+    private static Element ModeButton(string label, string value, string mode, Action<string> setMode)
+    {
+        var button = Button(label, () => setMode(value)).AutomationName(label);
+        return mode == value ? button.AccentButton() : button;
+    }
+}
+
+// The persistence board, as a function component. `Render` is a plain static method so the hook calls
+// sit directly in a Render-named body (the analyzer treats Render / Use* methods as valid hook sites);
+// SampleApp mounts it through Memo(ctx => PersistenceScreen.Render(ctx, …)).
+internal static class PersistenceScreen
+{
+    // Demonstrates BOTH helpers. UsePersistedFlowLayout owns the controlled node positions/sizes and
+    // viewport (restored from `persisted`, committed back through `onCommit`); the base nodes declare
+    // their connections on port Links, and DeriveEdges turns that topology into the edge list.
+    public static Element Render(RenderContext ctx, string? persisted, Action<string> onCommit)
+    {
+        IReadOnlyList<ReactorFlowNode> baseNodes = ctx.UseMemo(Seed, "persist-seed");
+        PersistedFlowLayout layout = ctx.UsePersistedFlowLayout(persisted, baseNodes, onCommit);
+        IReadOnlyList<ReactorFlowEdge> edges = ReactorFlow.DeriveEdges(layout.Nodes);
+
+        var nodeTypes = new Dictionary<string, Func<ReactorFlowNodeContext, Element>>
+        {
+            ["input"] = c => EditorBoard.NodeCard(c, EditorBoard.Indigo),
+            ["step"] = c => EditorBoard.NodeCard(c, EditorBoard.Teal),
+            ["output"] = c => EditorBoard.NodeCard(c, EditorBoard.Rose),
+        };
+
+        return Component<ReactorFlow, ReactorFlowProps>(new ReactorFlowProps(
+            Nodes: layout.Nodes,
+            Edges: edges,
+            NodeTypes: nodeTypes,
+            Viewport: layout.Viewport,
+            OnNodesChange: layout.OnNodesChange,
+            OnViewportChange: layout.OnViewportChange,
+            Options: new ReactorFlowOptions(ShowAlignmentGuides: true),
+            Background: ReactorFlow.Background(ReactorFlowBackgroundVariant.Dots, gap: 26),
+            Overlays: new[]
+            {
+                ReactorFlow.Controls(ReactorFlowCorner.BottomLeft),
+                ReactorFlow.Panel(ReactorFlowCorner.TopLeft, Hint()),
+            }));
+    }
+
+    private static Element Hint()
+        => Border(
+            VStack(2,
+                TextBlock("Edges from port Links • layout persisted")
+                    .FontSize(13)
+                    .Foreground(new SolidColorBrush(Colors.White)),
+                TextBlock("These edges come from ReactorFlow.DeriveEdges (no edge list). Drag a node or pan/zoom — the layout is written to a blob and restored when you switch boards.")
+                    .FontSize(11)
+                    .Foreground(new SolidColorBrush(Color.FromArgb(210, 255, 255, 255))))
+                .Margin(14, 10))
+            .Background(new SolidColorBrush(Color.FromArgb(220, 40, 40, 48)))
+            .CornerRadius(10);
+
+    private static IReadOnlyList<ReactorFlowNode> Seed() => new List<ReactorFlowNode>
+    {
+        new("ingest", 120, 200, 170, 74, Type: "input", Data: "Ingest",
+            Ports: new[]
+            {
+                new ReactorFlowPort("out", ReactorFlowPosition.Right,
+                    Links: new[] { new ReactorFlowPortLink("transform", "in", Label: "raw") }),
+            }),
+        new("transform", 400, 200, 170, 74, Type: "step", Data: "Transform",
+            Ports: new[]
+            {
+                new ReactorFlowPort("in", ReactorFlowPosition.Left),
+                new ReactorFlowPort("out", ReactorFlowPosition.Right,
+                    Links: new[] { new ReactorFlowPortLink("sink", "in", Label: "clean", Animated: true) }),
+            }),
+        new("sink", 680, 200, 170, 74, Type: "output", Data: "Sink",
+            Ports: new[] { new ReactorFlowPort("in", ReactorFlowPosition.Left) }),
+    };
+}
+
+internal sealed class EditorBoard : Component
+{
+    internal static readonly Color Indigo = Color.FromArgb(255, 92, 107, 192);
+    internal static readonly Color Teal = Color.FromArgb(255, 0, 150, 136);
+    internal static readonly Color Rose = Color.FromArgb(255, 216, 76, 112);
 
     public override Element Render()
     {
@@ -37,17 +159,21 @@ internal sealed class SampleApp : Component
             ["resizable"] = ctx => ResizableCard(ctx),
         };
 
-        // A custom edge type: the standard path (BaseEdge) plus a delete button at its center.
+        // A custom edge type: the standard path (BaseEdge) plus a delete button placed with
+        // EdgeLabelRenderer, which anchors interactive content at the edge's routing-aware midpoint.
         var edgeTypes = new Dictionary<string, Func<ReactorFlowEdgeContext, Element>>
         {
             ["button"] = ctx => Canvas(
                 ReactorFlow.BaseEdge(ctx),
-                Border(
-                    Button("\u2715", () => setEdges(edges.Where(e => e.Id != ctx.Id).ToList()))
-                        .AutomationName("Delete edge"))
-                    .Background(new SolidColorBrush(Color.FromArgb(230, 40, 40, 48)))
-                    .CornerRadius(10)
-                    .Canvas(ctx.Center.X - 14, ctx.Center.Y - 14)),
+                ReactorFlow.EdgeLabelRenderer(
+                    ctx,
+                    Border(
+                        Button("\u2715", () => setEdges(edges.Where(e => e.Id != ctx.Id).ToList()))
+                            .AutomationName("Delete edge"))
+                        .Background(new SolidColorBrush(Color.FromArgb(230, 40, 40, 48)))
+                        .CornerRadius(10),
+                    offsetX: -14,
+                    offsetY: -14)),
         };
 
         return Component<ReactorFlow, ReactorFlowProps>(new ReactorFlowProps(
@@ -80,7 +206,7 @@ internal sealed class SampleApp : Component
             }));
     }
 
-    private static Element NodeCard(ReactorFlowNodeContext ctx, Color accent)
+    internal static Element NodeCard(ReactorFlowNodeContext ctx, Color accent)
         => Border(
             VStack(4,
                 TextBlock(ctx.Data?.ToString() ?? ctx.Id)
@@ -150,7 +276,7 @@ internal sealed class SampleApp : Component
             .Background(new SolidColorBrush(Color.FromArgb(220, 40, 40, 48)))
             .CornerRadius(10);
 
-    private static ReactorFlowPort Port(string id, ReactorFlowPosition side)
+    internal static ReactorFlowPort Port(string id, ReactorFlowPosition side)
         => new(id, side);
 
     private static IReadOnlyList<ReactorFlowNode> SeedNodes() => new List<ReactorFlowNode>

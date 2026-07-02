@@ -74,6 +74,7 @@ Passed to a custom edge renderer (`EdgeTypes` value):
 | `VirtualizationMargin` | `200` | Extra render margin (px) for culling. |
 | `SelectionOnDrag` | `false` | Plain pane drag draws a marquee. |
 | `EdgesReconnectable` | `true` | Show endpoint drag handles on a selected edge (with `OnReconnect`). |
+| `ColorMode` | `System` | Force the palette (`System` / `Light` / `Dark`), overriding the auto theme. |
 
 ## Static helpers on `ReactorFlow`
 
@@ -89,11 +90,25 @@ Passed to a custom edge renderer (`EdgeTypes` value):
 | `ScreenToFlowPosition(point, viewport)` | Pane-relative point to world coordinates. |
 | `FlowToScreenPosition(point, viewport)` | World point to pane-relative coordinates. |
 | `ReconnectEdge(edgeId, connection, edges)` | Replace an edge's endpoints (pure). |
+| `DeriveEdges(nodes)` | Build the edge list from each port's `Links` (pure). |
+| `GetIntersectingNodes(node, nodes, partially?)` | Nodes overlapping a node (world space; `partially: false` = full containment). |
+| `IsNodeIntersecting(node, area, nodes, partially?)` | Whether a node overlaps a world-space rect. |
+| `GetEdgePath(kind, source, sourceSide, target, targetSide, corner?)` | Compute an edge path for a routing kind; returns a `ReactorFlowEdgePath`. |
+| `GetBezierPath` / `GetSmoothStepPath` / `GetStepPath` / `GetStraightPath` | Routing-specific edge-path helpers (React Flow's `getBezierPath` family). |
 | `BaseEdge(ctx, color?, width?, animated?, markerStart?, markerEnd?)` | Draw the standard edge path inside a custom edge renderer. |
+| `EdgeLabelRenderer(ctx, content, offsetX?, offsetY?)` | Anchor interactive label content at an edge's routing-aware midpoint. |
 
 ## Composable factories on `ReactorFlow`
 
 `Background`, `MiniMap`, `Controls`, `Panel`, `Handle`, `NodeToolbar`, `NodeResizer`.
+
+## Hooks — `ReactorFlowHooks`
+
+| Hook | Purpose |
+| --- | --- |
+| `ctx.UsePersistedFlowLayout(persisted, baseNodes, onCommit, seed?)` | Restore/persist node positions + sizes + viewport as a JSON blob; returns controlled `Nodes` / `Viewport` / `OnNodesChange` / `OnViewportChange` to spread onto `ReactorFlowProps`. Nodes missing from the blob are placed via `seed`; commits fire on drag-stop. |
+
+A `ReactorFlowPort` can declare outgoing `Links` (`ReactorFlowPortLink(target, targetPort, label?, animated?)`); pass the node list through `ReactorFlow.DeriveEdges` to turn that topology into edges.
 
 ## Context — `ReactorFlowContext.Current`
 

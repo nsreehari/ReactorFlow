@@ -413,3 +413,203 @@ public class ReconnectEdgeTests
         Assert.Equal(original, result);
     }
 }
+
+public class DeriveEdgesTests
+{
+    [Fact]
+    public void BuildsEdgeFromPortLink()
+    {
+        var nodes = new List<ReactorFlowNode>
+        {
+            new("a", 0, 0, 100, 50, Ports: new List<ReactorFlowPort>
+            {
+                new("out", ReactorFlowPosition.Right, Links: new List<ReactorFlowPortLink>
+                {
+                    new("b", "in", Label: "flow", Animated: true),
+                }),
+            }),
+            new("b", 200, 0, 100, 50, Ports: new List<ReactorFlowPort>
+            {
+                new("in", ReactorFlowPosition.Left),
+            }),
+        };
+
+        var edges = ReactorFlow.DeriveEdges(nodes);
+
+        ReactorFlowEdge edge = Assert.Single(edges);
+        Assert.Equal("a:out->b:in", edge.Id);
+        Assert.Equal("a", edge.Source);
+        Assert.Equal("out", edge.SourcePort);
+        Assert.Equal("b", edge.Target);
+        Assert.Equal("in", edge.TargetPort);
+        Assert.Equal("flow", edge.Label);
+        Assert.True(edge.Animated);
+    }
+
+    [Fact]
+    public void MultipleLinksAndPortsAllContribute()
+    {
+        var nodes = new List<ReactorFlowNode>
+        {
+            new("a", 0, 0, 100, 50, Ports: new List<ReactorFlowPort>
+            {
+                new("o1", ReactorFlowPosition.Right, Links: new List<ReactorFlowPortLink>
+                {
+                    new("b", "in"),
+                    new("c", "in"),
+                }),
+                new("o2", ReactorFlowPosition.Bottom, Links: new List<ReactorFlowPortLink>
+                {
+                    new("c", "in2"),
+                }),
+            }),
+        };
+
+        var edges = ReactorFlow.DeriveEdges(nodes);
+
+        Assert.Equal(3, edges.Count);
+        Assert.Contains(edges, e => e.Id == "a:o1->b:in");
+        Assert.Contains(edges, e => e.Id == "a:o1->c:in");
+        Assert.Contains(edges, e => e.Id == "a:o2->c:in2");
+    }
+
+    [Fact]
+    public void NodesWithoutPortsOrLinksContributeNothing()
+    {
+        var nodes = new List<ReactorFlowNode>
+        {
+            new("a", 0, 0, 100, 50),
+            new("b", 200, 0, 100, 50, Ports: new List<ReactorFlowPort>
+            {
+                new("in", ReactorFlowPosition.Left),
+            }),
+        };
+
+        Assert.Empty(ReactorFlow.DeriveEdges(nodes));
+    }
+}
+
+public class IntersectionTests
+{
+    private static IReadOnlyList<ReactorFlowNode> Nodes() => new List<ReactorFlowNode>
+    {
+        new("a", 0, 0, 100, 100),
+        new("b", 50, 50, 100, 100),    // partially overlaps a
+        new("inside", 10, 10, 20, 20), // fully inside a
+        new("far", 400, 400, 30, 30),  // no overlap
+    };
+
+    [Fact]
+    public void GetIntersecting_Partial_ReturnsAllOverlaps()
+    {
+        var hits = ReactorFlow.GetIntersectingNodes(Nodes()[0], Nodes());
+
+        Assert.Equal(2, hits.Count);
+        Assert.Contains(hits, n => n.Id == "b");
+        Assert.Contains(hits, n => n.Id == "inside");
+        Assert.DoesNotContain(hits, n => n.Id == "far");
+    }
+
+    [Fact]
+    public void GetIntersecting_FullContainment_ReturnsOnlyContained()
+    {
+        var hits = ReactorFlow.GetIntersectingNodes(Nodes()[0], Nodes(), partially: false);
+
+        ReactorFlowNode only = Assert.Single(hits);
+        Assert.Equal("inside", only.Id);
+    }
+
+    [Fact]
+    public void GetIntersecting_ExcludesSelfAndHidden()
+    {
+        var nodes = new List<ReactorFlowNode>
+        {
+            new("a", 0, 0, 100, 100),
+            new("hidden", 10, 10, 20, 20, Hidden: true),
+        };
+
+        Assert.Empty(ReactorFlow.GetIntersectingNodes(nodes[0], nodes));
+    }
+
+    [Fact]
+    public void GetIntersecting_FlattensSubflowToWorldSpace()
+    {
+        var nodes = new List<ReactorFlowNode>
+        {
+            new("group", 200, 200, 400, 400),
+            new("child", 10, 10, 40, 40, ParentId: "group"), // absolute (210, 210)
+            new("probe", 215, 215, 10, 10),                  // overlaps child's world rect
+        };
+
+        var hits = ReactorFlow.GetIntersectingNodes(nodes[1], nodes);
+
+        Assert.Contains(hits, n => n.Id == "probe");
+    }
+
+    [Fact]
+    public void IsNodeIntersecting_ChecksNodeAgainstArea()
+    {
+        var nodes = Nodes();
+
+        Assert.True(ReactorFlow.IsNodeIntersecting(nodes[2], new Rect(0, 0, 100, 100), nodes));
+        Assert.True(ReactorFlow.IsNodeIntersecting(nodes[2], new Rect(0, 0, 100, 100), nodes, partially: false));
+        Assert.False(ReactorFlow.IsNodeIntersecting(nodes[1], new Rect(0, 0, 60, 60), nodes, partially: false));
+    }
+}
+
+public class PersistedFlowLayoutSerializationTests
+{
+    [Fact]
+    public void RoundTripsPositionsSizeAndViewport()
+    {
+        var nodes = new Dictionary<string, ReactorFlowHooks.FlowNodeGeom>
+        {
+            ["a"] = new(10, 20, 100, 50),
+            ["b"] = new(-5.5, 33.25, 120, 60),
+        };
+        var state = new ReactorFlowHooks.LayoutState(nodes, new ReactorFlowViewport(7, -8, 1.5));
+
+        string blob = ReactorFlowHooks.SerializeLayout(state);
+        ReactorFlowHooks.LayoutState back = ReactorFlowHooks.ParseLayout(blob);
+
+        Assert.Equal(7, back.Viewport.X);
+        Assert.Equal(-8, back.Viewport.Y);
+        Assert.Equal(1.5, back.Viewport.Zoom);
+        Assert.Equal(new ReactorFlowHooks.FlowNodeGeom(10, 20, 100, 50), back.Nodes["a"]);
+        Assert.Equal(new ReactorFlowHooks.FlowNodeGeom(-5.5, 33.25, 120, 60), back.Nodes["b"]);
+    }
+
+    [Fact]
+    public void NullOrMalformedBlob_YieldsEmptyLayoutWithIdentityViewport()
+    {
+        foreach (string? blob in new[] { null, "", "   ", "not json", "[]" })
+        {
+            ReactorFlowHooks.LayoutState state = ReactorFlowHooks.ParseLayout(blob);
+            Assert.Empty(state.Nodes);
+            Assert.Equal(0, state.Viewport.X);
+            Assert.Equal(0, state.Viewport.Y);
+            Assert.Equal(1, state.Viewport.Zoom);
+        }
+    }
+
+    [Fact]
+    public void SerializationIsDeterministicRegardlessOfInsertionOrder()
+    {
+        var forward = new Dictionary<string, ReactorFlowHooks.FlowNodeGeom>
+        {
+            ["a"] = new(1, 1, 10, 10),
+            ["b"] = new(2, 2, 20, 20),
+        };
+        var reverse = new Dictionary<string, ReactorFlowHooks.FlowNodeGeom>
+        {
+            ["b"] = new(2, 2, 20, 20),
+            ["a"] = new(1, 1, 10, 10),
+        };
+        var vp = new ReactorFlowViewport(0, 0, 1);
+
+        Assert.Equal(
+            ReactorFlowHooks.SerializeLayout(new ReactorFlowHooks.LayoutState(forward, vp)),
+            ReactorFlowHooks.SerializeLayout(new ReactorFlowHooks.LayoutState(reverse, vp)));
+    }
+}
+
