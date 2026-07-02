@@ -364,6 +364,8 @@ public sealed record ReactorFlowContextValue(
     Action ZoomOut,
     Action FitView,
     Action<IReadOnlyList<ReactorFlowNodeChange>> ReportNodesChange,
+    bool Interactive = true,
+    Action<bool>? SetInteractive = null,
     double MinZoom = 0.3,
     double MaxZoom = 2.0);
 

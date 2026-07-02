@@ -203,7 +203,7 @@ internal sealed class ReactorFlowMiniMap : Component<ReactorFlowMiniMapOptions>
         var surface = Rectangle()
             .Width(frameW)
             .Height(frameH)
-            .Fill(new SolidColorBrush(Color.FromArgb(230, theme.Surface.R, theme.Surface.G, theme.Surface.B)))
+            .Fill(new SolidColorBrush(Color.FromArgb(191, theme.Surface.R, theme.Surface.G, theme.Surface.B)))
             .WithBorder(new SolidColorBrush(theme.SurfaceStroke), 1)
             .CornerRadius(10);
 
@@ -439,47 +439,107 @@ internal sealed record ReactorFlowControlsProps(
     ReactorFlowCorner Corner = ReactorFlowCorner.BottomLeft,
     bool ShowZoom = true,
     bool ShowFitView = true,
-    double Margin = 16);
+    bool ShowInteractive = true,
+    double Margin = 16,
+    IReadOnlyList<Element>? ExtraButtons = null);
 
 /// <summary>
 /// Opt-in zoom / fit-view controls anchored to a corner. Issues viewport commands published on
-/// <see cref="ReactorFlowContext"/>. Simply omit this child to have no controls.
+/// <see cref="ReactorFlowContext"/>. Simply omit this child to have no controls. Append custom
+/// actions with <see cref="ReactorFlowControlsProps.ExtraButtons"/> — build them via
+/// <see cref="ReactorFlow.ControlButton"/> so they match the built-in styling.
 /// </summary>
 internal sealed class ReactorFlowControls : Component<ReactorFlowControlsProps>
 {
+    // Shared themed chrome so built-in and custom control buttons look identical. Padding is zeroed
+    // via .Set because the default Button padding is asymmetric and off-centers a small icon button;
+    // the content is an icon Element so glyphs render as crisp Fluent icons rather than raw text.
+    // Opacity is state-driven (0.5 idle, 0.75 hovered) — hover is tracked declaratively by the
+    // owning ReactorFlowControlButton component, not by mutating the control.
+    internal static Element ControlButtonVisual(
+        ReactorFlowTheme theme,
+        Element content,
+        string name,
+        Action onClick,
+        bool hovered,
+        Action<bool> onHoverChange)
+        => Button(content, onClick)
+            .AutomationName(name)
+            .Width(34)
+            .Height(34)
+            .Opacity(hovered ? 0.75 : 0.5)
+            .Background(new SolidColorBrush(theme.Surface))
+            .Foreground(new SolidColorBrush(theme.Text))
+            .WithBorder(new SolidColorBrush(theme.SurfaceStroke), 1)
+            .OnPointerEntered((_, _) => onHoverChange(true))
+            .OnPointerExited((_, _) => onHoverChange(false))
+            .Set(b =>
+            {
+                b.Padding = new Microsoft.UI.Xaml.Thickness(0);
+                b.CornerRadius = new Microsoft.UI.Xaml.CornerRadius(0);
+            });
+
     public override Element Render()
     {
         ReactorFlowContextValue ctx = UseContext(ReactorFlowContext.Current);
-        ReactorFlowTheme theme = ctx.Theme;
 
         Element Btn(string glyph, string name, Action onClick)
-            => Button(glyph, onClick)
-                .AutomationName(name)
-                .Width(36)
-                .Height(36)
-                .Background(new SolidColorBrush(theme.Surface))
-                .Foreground(new SolidColorBrush(theme.Text))
-                .WithBorder(new SolidColorBrush(theme.SurfaceStroke), 1)
-                .CornerRadius(8);
+            => Component<ReactorFlowControlButton, ReactorFlowControlButtonProps>(
+                    new ReactorFlowControlButtonProps(Icon(FontIcon(glyph, fontSize: 15)), name, onClick))
+                .WithKey($"rf-ctl-{name}");
 
         var buttons = new List<Element>();
         if (Props.ShowZoom)
         {
-            buttons.Add(Btn("+", "Zoom in", ctx.ZoomIn));
-            buttons.Add(Btn("\u2212", "Zoom out", ctx.ZoomOut));
+            buttons.Add(Btn("\uE710", "Zoom in", ctx.ZoomIn));   // Fluent: Add
+            buttons.Add(Btn("\uE738", "Zoom out", ctx.ZoomOut)); // Fluent: Remove
         }
 
         if (Props.ShowFitView)
         {
-            buttons.Add(Btn("\u2922", "Fit view", ctx.FitView));
+            buttons.Add(Btn("\uE740", "Fit view", ctx.FitView)); // Fluent: FullScreen
+        }
+
+        if (Props.ShowInteractive && ctx.SetInteractive is { } setInteractive)
+        {
+            // React Flow's Controls interactivity lock: freezes / unfreezes all pointer interaction.
+            // Open padlock (Fluent: Unlock) while interactive — click to lock; closed padlock
+            // (Fluent: Lock) while locked — click to unlock.
+            buttons.Add(Btn(
+                ctx.Interactive ? "\uE785" : "\uE72E",
+                ctx.Interactive ? "Lock interactivity" : "Unlock interactivity",
+                () => setInteractive(!ctx.Interactive)));
+        }
+
+        if (Props.ExtraButtons is { Count: > 0 })
+        {
+            buttons.AddRange(Props.ExtraButtons);
         }
 
         (HorizontalAlignment h, VerticalAlignment v) = ReactorFlowMiniMap.CornerAlign(Props.Corner);
-        return VStack(6, buttons.ToArray())
+        return VStack(0, buttons.ToArray())
             .HAlign(h)
             .VAlign(v)
             .Margin(Props.Margin)
             .WithKey("rf-controls");
+    }
+}
+
+internal sealed record ReactorFlowControlButtonProps(Element Icon, string Name, Action OnClick);
+
+/// <summary>
+/// A single themed control button matching the built-in zoom / fit-view buttons, for custom actions
+/// appended to <see cref="ReactorFlow.Controls"/>. Reads the flow theme from context so its surface,
+/// text and border track the active <see cref="ReactorFlowColorMode"/>.
+/// </summary>
+internal sealed class ReactorFlowControlButton : Component<ReactorFlowControlButtonProps>
+{
+    public override Element Render()
+    {
+        ReactorFlowContextValue ctx = UseContext(ReactorFlowContext.Current);
+        (bool hovered, Action<bool> setHovered) = UseState(false);
+        return ReactorFlowControls.ControlButtonVisual(
+            ctx.Theme, Props.Icon, Props.Name, Props.OnClick, hovered, setHovered);
     }
 }
 

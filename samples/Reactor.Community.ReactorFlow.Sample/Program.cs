@@ -137,6 +137,9 @@ internal sealed class EditorBoard : Component
 
         if (controlsIndex != 0)
         {
+            // The interactivity lock (padlock) is a built-in Controls button (ShowInteractive), so no
+            // custom wiring is needed here. ReactorFlow.ControlButton + extraButtons remain available
+            // for app-specific actions.
             overlays.Add(ReactorFlow.Controls(CornerFor(controlsIndex)));
         }
 

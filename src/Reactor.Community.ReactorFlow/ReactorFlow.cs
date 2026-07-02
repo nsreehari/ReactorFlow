@@ -76,6 +76,27 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
         (IReadOnlyList<AlignGuide> guides, Action<IReadOnlyList<AlignGuide>> setGuides) =
             UseState<IReadOnlyList<AlignGuide>>(Array.Empty<AlignGuide>());
 
+        // Built-in interactivity lock (React Flow's Controls "interactive" toggle). When locked, every
+        // user gesture is frozen — nodes can't be dragged/selected, edges can't be selected/reconnected,
+        // and the pane can't be panned or scroll-zoomed — while the Controls' own zoom/fit commands
+        // still work. Consumers get this for free via ReactorFlow.Controls (ShowInteractive); no
+        // external state wiring is required.
+        (bool interactive, Action<bool> setInteractive) = UseState(true);
+        if (!interactive)
+        {
+            options = options with
+            {
+                NodesDraggable = false,
+                NodesSelectable = false,
+                EdgesSelectable = false,
+                EdgesReconnectable = false,
+                ElementsDeletable = false,
+                PanOnDrag = false,
+                ZoomOnScroll = false,
+                SelectionOnDrag = false,
+            };
+        }
+
         var panningRef = UseRef(false);
         var panStartPointerRef = UseRef(new Point(0, 0));
         var panStartViewportRef = UseRef(new ReactorFlowViewport());
@@ -230,6 +251,8 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
             () => DoZoom(1 / options.ZoomStep),
             DoFitView,
             changes => Props.OnNodesChange?.Invoke(changes),
+            interactive,
+            setInteractive,
             options.MinZoom,
             options.MaxZoom);
 
@@ -999,13 +1022,28 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
     public static Element MiniMap(ReactorFlowMiniMapOptions options)
         => Component<ReactorFlowMiniMap, ReactorFlowMiniMapOptions>(options);
 
-    /// <summary>Opt-in zoom / fit-view controls. Place it in <see cref="ReactorFlowProps.Overlays"/>.</summary>
+    /// <summary>Opt-in zoom / fit-view / interactivity controls. Place it in
+    /// <see cref="ReactorFlowProps.Overlays"/>. <paramref name="showInteractive"/> adds React Flow's
+    /// interactivity lock (a padlock button that freezes / unfreezes all pointer interaction) with no
+    /// external state wiring. Pass <paramref name="extraButtons"/> (built with
+    /// <see cref="ControlButton"/>) to append custom actions below the built-in buttons.</summary>
     public static Element Controls(
         ReactorFlowCorner corner = ReactorFlowCorner.BottomLeft,
         bool showZoom = true,
         bool showFitView = true,
-        double margin = 16)
-        => Component<ReactorFlowControls, ReactorFlowControlsProps>(new ReactorFlowControlsProps(corner, showZoom, showFitView, margin));
+        bool showInteractive = true,
+        double margin = 16,
+        IReadOnlyList<Element>? extraButtons = null)
+        => Component<ReactorFlowControls, ReactorFlowControlsProps>(new ReactorFlowControlsProps(corner, showZoom, showFitView, showInteractive, margin, extraButtons));
+
+    /// <summary>
+    /// A themed control button matching the built-in zoom / fit-view buttons, for custom actions
+    /// appended to <see cref="Controls"/> via its <c>extraButtons</c> parameter. Supply any icon
+    /// Element — e.g. <c>Icon(FontIcon("\uE72E"))</c> for a Fluent glyph or <c>Icon(PathIcon(...))</c>
+    /// for a vector icon.
+    /// </summary>
+    public static Element ControlButton(Element icon, string name, Action onClick)
+        => Component<ReactorFlowControlButton, ReactorFlowControlButtonProps>(new ReactorFlowControlButtonProps(icon, name, onClick));
 
     /// <summary>An opt-in corner-pinned panel hosting arbitrary content (React Flow's <c>Panel</c>).</summary>
     public static Element Panel(ReactorFlowCorner corner, Element content, double margin = 16)
