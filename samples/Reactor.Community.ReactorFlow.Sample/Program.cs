@@ -32,6 +32,8 @@ internal sealed class SampleApp : Component
             ["counter"] = ctx => Component<CounterNode, CounterNodeProps>(new CounterNodeProps(ctx)),
             ["stats"] = ctx => NodeCard(ctx, Teal),
             ["output"] = ctx => NodeCard(ctx, Rose),
+            ["group"] = ctx => GroupCard(ctx),
+            ["resizable"] = ctx => ResizableCard(ctx),
         };
 
         return Component<ReactorFlow, ReactorFlowProps>(new ReactorFlowProps(
@@ -42,6 +44,9 @@ internal sealed class SampleApp : Component
             OnEdgesChange: changes => setEdges(ReactorFlow.ApplyEdgeChanges(changes, edges)),
             OnConnect: connection => setEdges(AddEdge(edges, connection)),
             IsValidConnection: connection => connection.Source != connection.Target,
+            Options: new ReactorFlowOptions(
+                ShowAlignmentGuides: true,
+                OnlyRenderVisibleElements: true),
             Background: ReactorFlow.Background(ReactorFlowBackgroundVariant.Dots, gap: 26),
             Overlays: new[]
             {
@@ -64,13 +69,54 @@ internal sealed class SampleApp : Component
             .Background(new SolidColorBrush(accent))
             .CornerRadius(12);
 
+    // A sub-flow container: child nodes carry ParentId and move with it.
+    private static Element GroupCard(ReactorFlowNodeContext ctx)
+        => Border(
+            TextBlock(ctx.Data?.ToString() ?? "Group")
+                .FontSize(12)
+                .Foreground(new SolidColorBrush(Colors.White))
+                .Margin(12, 8)
+                .VAlign(Microsoft.UI.Xaml.VerticalAlignment.Top))
+            .Background(new SolidColorBrush(Color.FromArgb(36, 92, 107, 192)))
+            .WithBorder(new SolidColorBrush(Color.FromArgb(170, 92, 107, 192)), 1)
+            .CornerRadius(14);
+
+    // A Canvas-based node that composes NodeToolbar + NodeResizer (shown while selected).
+    private static Element ResizableCard(ReactorFlowNodeContext ctx)
+        => Canvas(
+                Border(
+                    VStack(4,
+                        TextBlock(ctx.Data?.ToString() ?? "Resizable")
+                            .FontSize(14)
+                            .Foreground(new SolidColorBrush(Colors.White)),
+                        TextBlock(ctx.Selected ? "drag a corner to resize" : "click to select")
+                            .FontSize(11)
+                            .Foreground(new SolidColorBrush(Color.FromArgb(210, 255, 255, 255))))
+                        .Margin(14, 10))
+                    .Background(new SolidColorBrush(Teal))
+                    .CornerRadius(12)
+                    .Width(ctx.Width)
+                    .Height(ctx.Height),
+                ReactorFlow.NodeToolbar(
+                    ctx,
+                    Border(
+                        TextBlock("Resizable node")
+                            .FontSize(11)
+                            .Foreground(new SolidColorBrush(Colors.White))
+                            .Margin(8, 3))
+                        .Background(new SolidColorBrush(Color.FromArgb(220, 40, 40, 48)))
+                        .CornerRadius(8)),
+                ReactorFlow.NodeResizer(ctx, minWidth: 150, minHeight: 80))
+            .Width(ctx.Width)
+            .Height(ctx.Height);
+
     private static Element HeaderPanel()
         => Border(
             VStack(2,
                 TextBlock("Reactor.Community.ReactorFlow")
                     .FontSize(15)
                     .Foreground(new SolidColorBrush(Colors.White)),
-                TextBlock("Drag nodes • scroll to zoom • drag a port to connect • click a node/edge then Delete")
+                TextBlock("Drag nodes (guides align) • Shift+drag to marquee-select • scroll to zoom • drag a port to connect • Delete removes selection")
                     .FontSize(11)
                     .Foreground(new SolidColorBrush(Color.FromArgb(210, 255, 255, 255))))
                 .Margin(14, 10))
@@ -95,6 +141,17 @@ internal sealed class SampleApp : Component
             Ports: new[] { Port("in", ReactorFlowPosition.Left), Port("out", ReactorFlowPosition.Right) }),
         new("output", 690, 250, 180, 78, Type: "output", Data: "Output sink",
             Ports: new[] { Port("in", ReactorFlowPosition.Left), Port("note", ReactorFlowPosition.Top) }),
+
+        // A sub-flow: the group is a node; its children carry ParentId and move with it.
+        new("group", 60, 470, 320, 190, Type: "group", Data: "Sub-flow group"),
+        new("grouped-a", 24, 44, 150, 60, Type: "stats", Data: "Grouped A", ParentId: "group",
+            Ports: new[] { Port("out", ReactorFlowPosition.Right) }),
+        new("grouped-b", 146, 110, 150, 60, Type: "output", Data: "Grouped B", ParentId: "group",
+            Ports: new[] { Port("in", ReactorFlowPosition.Left) }),
+
+        // A resizable node composing NodeToolbar + NodeResizer.
+        new("resizable", 700, 470, 200, 110, Type: "resizable", Data: "Resize me",
+            Ports: new[] { Port("in", ReactorFlowPosition.Left) }),
     };
 
     private static IReadOnlyList<ReactorFlowEdge> SeedEdges() => new List<ReactorFlowEdge>

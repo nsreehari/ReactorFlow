@@ -1,0 +1,79 @@
+# API reference
+
+## `ReactorFlowProps`
+
+| Member | Type | Notes |
+| --- | --- | --- |
+| `Nodes` | `IReadOnlyList<ReactorFlowNode>` | Required. Data-only nodes. |
+| `Edges` | `IReadOnlyList<ReactorFlowEdge>` | Required. Data-only edges. |
+| `NodeTypes` | `IReadOnlyDictionary<string, Func<ReactorFlowNodeContext, Element>>?` | `type -> renderer` registry. |
+| `Viewport` | `ReactorFlowViewport?` | Controlled viewport; `null` = uncontrolled. |
+| `OnViewportChange` | `Action<ReactorFlowViewport>?` | |
+| `OnNodesChange` | `Action<IReadOnlyList<ReactorFlowNodeChange>>?` | Pair with `ApplyNodeChanges`. |
+| `OnEdgesChange` | `Action<IReadOnlyList<ReactorFlowEdgeChange>>?` | Pair with `ApplyEdgeChanges`. |
+| `OnNodeClick` / `OnEdgeClick` | `Action<string>?` | Element id. |
+| `OnConnect` | `Action<ReactorFlowConnection>?` | Fires on a completed drag-connect. |
+| `IsValidConnection` | `Func<ReactorFlowConnection, bool>?` | Return `false` to veto a connection. |
+| `Background` | `Element?` | Bottom, world-tracking layer. |
+| `Overlays` | `IReadOnlyList<Element>?` | Screen-space, corner-anchored layer. |
+| `Options` | `ReactorFlowOptions?` | Behavioral options. |
+
+## `ReactorFlowNode`
+
+`Id, X, Y, Width, Height, Type = "default", Data = null, Ports = null, Hidden = false,
+Draggable = true, Selectable = true, ParentId = null`
+
+`ParentId` nests the node in a sub-flow — `X`/`Y` become relative to the parent.
+
+## `ReactorFlowEdge`
+
+`Id, Source, Target, SourcePort = null, TargetPort = null, Kind = Default, Label = null,
+Animated = false, Hidden = false, Selectable = true, Color = null, StrokeWidth = 2,
+CornerRadius = 0, Data = null`
+
+## `ReactorFlowOptions`
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `MinZoom` / `MaxZoom` | `0.3` / `2.0` | Zoom clamp. |
+| `PanOnDrag` | `true` | Drag empty pane to pan. |
+| `ZoomOnScroll` | `true` | Wheel zoom toward cursor. |
+| `ShowPortHandles` | `true` | Draw port dots. |
+| `ShowEdgeLabels` | `true` | Draw edge labels. |
+| `PortHandleSize` | `10` | Port dot size. |
+| `NodeCornerRadius` | `12` | Default node corner radius. |
+| `ZoomStep` | `1.15` | Zoom multiplier per step. |
+| `ConnectThreshold` | `24` | Snap distance for drag-connect. |
+| `NodesDraggable` | `true` | Global node drag toggle. |
+| `NodesSelectable` | `true` | Global node selection toggle. |
+| `EdgesSelectable` | `true` | Global edge selection toggle. |
+| `ElementsDeletable` | `true` | Enable keyboard delete. |
+| `FitViewOnInit` | `false` | Frame all nodes on first layout. |
+| `SnapToGrid` | `false` | Snap dragged nodes to a grid. |
+| `SnapGridSize` | `15` | Grid step for snapping. |
+| `ShowAlignmentGuides` | `false` | Draw + snap to alignment guides while dragging. |
+| `AlignmentThreshold` | `6` | Guide snap distance (px). |
+| `OnlyRenderVisibleElements` | `false` | Cull off-screen nodes/edges. |
+| `VirtualizationMargin` | `200` | Extra render margin (px) for culling. |
+| `SelectionOnDrag` | `false` | Plain pane drag draws a marquee. |
+
+## Static helpers on `ReactorFlow`
+
+| Helper | Purpose |
+| --- | --- |
+| `ApplyNodeChanges(changes, nodes)` | Apply a node-change batch (pure). |
+| `ApplyEdgeChanges(changes, edges)` | Apply an edge-change batch (pure). |
+| `GetConnectedEdges(nodeId, edges)` | Edges attached to a node. |
+| `GetAbsolutePosition(nodeId, nodes)` | Flatten a sub-flow node's world position. |
+| `GetVisibleNodes(nodes, viewport, paneSize, margin)` | Cull to the viewport. |
+| `Snap(value, grid)` | Snap a coordinate to a grid multiple. |
+| `FitView(nodes, paneSize, padding, minZoom, maxZoom)` | Compute a framing viewport. |
+
+## Composable factories on `ReactorFlow`
+
+`Background`, `MiniMap`, `Controls`, `Panel`, `Handle`, `NodeToolbar`, `NodeResizer`.
+
+## Context — `ReactorFlowContext.Current`
+
+`ReactorFlowContextValue(IsDark, Viewport, PaneSize, Nodes, Theme, SetViewport, ZoomIn, ZoomOut,
+FitView, ReportNodesChange)` — read with `UseContext(ReactorFlowContext.Current)`.

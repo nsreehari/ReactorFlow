@@ -29,6 +29,10 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
 
     private sealed record ConnectStart(string NodeId, string PortId, ReactorFlowPosition Side, double Sx, double Sy, double ScreenX, double ScreenY);
 
+    private sealed record MarqueeRect(double X0, double Y0, double X1, double Y1);
+
+    private sealed record AlignGuide(bool Vertical, double Pos, double Start, double End);
+
     /// <inheritdoc/>
     public override Element Render()
     {
@@ -41,11 +45,15 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
         (IReadOnlyDictionary<string, (double X, double Y)> localPositions, Action<IReadOnlyDictionary<string, (double X, double Y)>> setLocalPositions) =
             UseState<IReadOnlyDictionary<string, (double X, double Y)>>(
                 new Dictionary<string, (double X, double Y)>());
-        (string? selectedNodeId, Action<string?> setSelectedNodeId) = UseState<string?>(null);
+        (IReadOnlySet<string> selectedNodeIds, Action<IReadOnlySet<string>> setSelectedNodeIds) =
+            UseState<IReadOnlySet<string>>(new HashSet<string>());
         (string? selectedEdgeId, Action<string?> setSelectedEdgeId) = UseState<string?>(null);
         (string? dragNodeId, Action<string?> setDragNodeId) = UseState<string?>(null);
         (Size paneSize, Action<Size> setPaneSize) = UseState(new Size(0, 0));
         (PendingConnection? pending, Action<PendingConnection?> setPending) = UseState<PendingConnection?>(null);
+        (MarqueeRect? marquee, Action<MarqueeRect?> setMarquee) = UseState<MarqueeRect?>(null);
+        (IReadOnlyList<AlignGuide> guides, Action<IReadOnlyList<AlignGuide>> setGuides) =
+            UseState<IReadOnlyList<AlignGuide>>(Array.Empty<AlignGuide>());
 
         var panningRef = UseRef(false);
         var panStartPointerRef = UseRef(new Point(0, 0));
@@ -56,6 +64,8 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
         var connectingRef = UseRef<ConnectStart?>(null);
         var paneRef = UseRef<UIElement?>(null);
         var fitDoneRef = UseRef(false);
+        var marqueeingRef = UseRef(false);
+        var marqueeStartRef = UseRef(new Point(0, 0));
 
         ReactorFlowViewport viewport = Props.Viewport ?? internalViewport;
         float zoom = (float)viewport.Zoom;
@@ -73,13 +83,37 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
         (double X, double Y) EffectivePos(ReactorFlowNode node) =>
             localPositions.TryGetValue(node.Id, out (double X, double Y) p) ? p : (node.X, node.Y);
 
+        var nodeById = new Dictionary<string, ReactorFlowNode>(Props.Nodes.Count);
+        foreach (ReactorFlowNode node in Props.Nodes)
+        {
+            nodeById[node.Id] = node;
+        }
+
+        // Absolute (world) position resolves a node's relative offset against its parent chain,
+        // so a child of a sub-flow moves with its parent (React Flow's parent/extent model).
+        (double X, double Y) AbsolutePos(ReactorFlowNode node)
+        {
+            (double rx, double ry) = EffectivePos(node);
+            var guard = 0;
+            ReactorFlowNode current = node;
+            while (current.ParentId is string pid && nodeById.TryGetValue(pid, out ReactorFlowNode? parent) && guard++ < 64)
+            {
+                (double px, double py) = EffectivePos(parent);
+                rx += px;
+                ry += py;
+                current = parent;
+            }
+
+            return (rx, ry);
+        }
+
         var boxes = new Dictionary<string, FlowBox>();
         var effectiveNodes = new List<ReactorFlowNode>(Props.Nodes.Count);
         foreach (ReactorFlowNode node in Props.Nodes)
         {
-            (double x, double y) = EffectivePos(node);
+            (double x, double y) = AbsolutePos(node);
             boxes[node.Id] = new FlowBox(node, x, y);
-            effectiveNodes.Add(localPositions.ContainsKey(node.Id) ? node with { X = x, Y = y } : node);
+            effectiveNodes.Add(node with { X = x, Y = y });
         }
 
         void DoZoom(double factor)
@@ -117,19 +151,35 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
                 return;
             }
 
-            if (selectedNodeId is string nid)
+            if (selectedNodeIds.Count > 0)
             {
-                Props.OnNodesChange?.Invoke(new ReactorFlowNodeChange[] { new ReactorFlowNodeRemoveChange(nid) });
-                ReactorFlowEdgeChange[] connected = GetConnectedEdges(nid, Props.Edges)
-                    .Select(e => (ReactorFlowEdgeChange)new ReactorFlowEdgeRemoveChange(e.Id))
+                var nodeRemovals = selectedNodeIds
+                    .Select(id => (ReactorFlowNodeChange)new ReactorFlowNodeRemoveChange(id))
                     .ToArray();
-                if (connected.Length > 0)
+                Props.OnNodesChange?.Invoke(nodeRemovals);
+
+                var edgeIds = new HashSet<string>();
+                foreach (string id in selectedNodeIds)
                 {
-                    Props.OnEdgesChange?.Invoke(connected);
+                    foreach (ReactorFlowEdge e in GetConnectedEdges(id, Props.Edges))
+                    {
+                        edgeIds.Add(e.Id);
+                    }
                 }
 
-                setSelectedNodeId(null);
-                setLocalPositions(Without(localPositions, nid));
+                if (edgeIds.Count > 0)
+                {
+                    Props.OnEdgesChange?.Invoke(edgeIds.Select(id => (ReactorFlowEdgeChange)new ReactorFlowEdgeRemoveChange(id)).ToArray());
+                }
+
+                setSelectedNodeIds(new HashSet<string>());
+                IReadOnlyDictionary<string, (double X, double Y)> trimmed = localPositions;
+                foreach (string id in selectedNodeIds)
+                {
+                    trimmed = Without(trimmed, id);
+                }
+
+                setLocalPositions(trimmed);
             }
             else if (selectedEdgeId is string eid)
             {
@@ -147,7 +197,8 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
             CommitViewport,
             () => DoZoom(options.ZoomStep),
             () => DoZoom(1 / options.ZoomStep),
-            DoFitView);
+            DoFitView,
+            changes => Props.OnNodesChange?.Invoke(changes));
 
         Func<ReactorFlowNodeContext, Element> defaultRenderer = DefaultNodeRenderer(options, theme);
 
@@ -164,6 +215,20 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
         // ── World layer children: edges, nodes, pending connection ──
         var worldChildren = new List<Element>();
 
+        Rect? visibleWorld = null;
+        if (options.OnlyRenderVisibleElements && paneSize.Width > 0 && paneSize.Height > 0 && viewport.Zoom > 0)
+        {
+            double m = options.VirtualizationMargin;
+            double left = (-viewport.X - m) / viewport.Zoom;
+            double top = (-viewport.Y - m) / viewport.Zoom;
+            double right = (paneSize.Width - viewport.X + m) / viewport.Zoom;
+            double bottom = (paneSize.Height - viewport.Y + m) / viewport.Zoom;
+            visibleWorld = new Rect(left, top, Math.Max(0, right - left), Math.Max(0, bottom - top));
+        }
+
+        bool IsVisible(double x, double y, double w, double h) =>
+            visibleWorld is not Rect vr || RectsIntersect(vr, new Rect(x, y, Math.Max(0, w), Math.Max(0, h)));
+
         foreach (ReactorFlowEdge edge in Props.Edges)
         {
             if (edge.Hidden || !boxes.TryGetValue(edge.Source, out FlowBox? sourceBox) || !boxes.TryGetValue(edge.Target, out FlowBox? targetBox))
@@ -173,6 +238,12 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
 
             (double sx, double sy, ReactorFlowPosition sSide) = AnchorPoint(sourceBox, edge.SourcePort, isSource: true);
             (double tx, double ty, ReactorFlowPosition tSide) = AnchorPoint(targetBox, edge.TargetPort, isSource: false);
+
+            if (!IsVisible(Math.Min(sx, tx), Math.Min(sy, ty), Math.Abs(tx - sx), Math.Abs(ty - sy)))
+            {
+                continue;
+            }
+
             Color color = edge.Color ?? Color.FromArgb(255, theme.Subtle.R, theme.Subtle.G, theme.Subtle.B);
 
             bool edgeSelected = selectedEdgeId == edge.Id;
@@ -183,7 +254,7 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
                     if (options.EdgesSelectable && edge.Selectable)
                     {
                         setSelectedEdgeId(edge.Id);
-                        setSelectedNodeId(null);
+                        setSelectedNodeIds(new HashSet<string>());
                     }
 
                     paneRef.Current?.Focus(FocusState.Programmatic);
@@ -247,12 +318,12 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
         Element BuildNode(FlowBox box)
         {
             ReactorFlowNode node = box.Node;
-            if (node.Hidden)
+            if (node.Hidden || !IsVisible(box.X, box.Y, node.Width, node.Height))
             {
                 return Canvas().WithKey($"rf-node-{node.Id}");
             }
 
-            bool selected = selectedNodeId == node.Id;
+            bool selected = selectedNodeIds.Contains(node.Id);
             bool dragging = dragNodeId == node.Id;
             var ctx = new ReactorFlowNodeContext(node, selected, dragging);
 
@@ -299,7 +370,16 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
                 {
                     if (nodeSelectable)
                     {
-                        setSelectedNodeId(node.Id);
+                        bool shift = args.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift);
+                        if (shift)
+                        {
+                            setSelectedNodeIds(Toggle(selectedNodeIds, node.Id));
+                        }
+                        else if (!selectedNodeIds.Contains(node.Id))
+                        {
+                            setSelectedNodeIds(new HashSet<string> { node.Id });
+                        }
+
                         setSelectedEdgeId(null);
                     }
 
@@ -308,10 +388,11 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
 
                     if (nodeDraggable)
                     {
+                        (double rx, double ry) = EffectivePos(node);
                         dragNodeIdRef.Current = node.Id;
                         setDragNodeId(node.Id);
                         dragStartPointerRef.Current = args.GetCurrentPoint(null).Position;
-                        dragStartNodeRef.Current = new Point(box.X, box.Y);
+                        dragStartNodeRef.Current = new Point(rx, ry);
                         (sender as UIElement)?.CapturePointer(args.Pointer);
                     }
 
@@ -324,11 +405,8 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
                         return;
                     }
 
-                    Point now = args.GetCurrentPoint(null).Position;
-                    Point start = dragStartPointerRef.Current;
-                    Point origin = dragStartNodeRef.Current;
-                    double nx = origin.X + ((now.X - start.X) / viewport.Zoom);
-                    double ny = origin.Y + ((now.Y - start.Y) / viewport.Zoom);
+                    (double nx, double ny, IReadOnlyList<AlignGuide> g) = DragPosition(node, box, args);
+                    setGuides(g);
                     setLocalPositions(With(localPositions, node.Id, (nx, ny)));
                     Props.OnNodesChange?.Invoke(new ReactorFlowNodeChange[]
                     {
@@ -343,13 +421,10 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
                         return;
                     }
 
-                    Point now = args.GetCurrentPoint(null).Position;
-                    Point start = dragStartPointerRef.Current;
-                    Point origin = dragStartNodeRef.Current;
-                    double nx = origin.X + ((now.X - start.X) / viewport.Zoom);
-                    double ny = origin.Y + ((now.Y - start.Y) / viewport.Zoom);
+                    (double nx, double ny, _) = DragPosition(node, box, args);
                     dragNodeIdRef.Current = null;
                     setDragNodeId(null);
+                    setGuides(Array.Empty<AlignGuide>());
                     (sender as UIElement)?.ReleasePointerCapture(args.Pointer);
                     Props.OnNodesChange?.Invoke(new ReactorFlowNodeChange[]
                     {
@@ -363,9 +438,45 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
                 .WithKey($"rf-node-{node.Id}");
         }
 
-        foreach (FlowBox box in OrderedBoxes(boxes.Values, selectedNodeId))
+        // Resolves the dragged node's next relative position, applying snap-to-grid and
+        // alignment-to-neighbors, and returns any guide lines to draw for this frame.
+        (double Nx, double Ny, IReadOnlyList<AlignGuide> Guides) DragPosition(ReactorFlowNode node, FlowBox box, PointerRoutedEventArgs args)
+        {
+            Point now = args.GetCurrentPoint(null).Position;
+            Point start = dragStartPointerRef.Current;
+            Point origin = dragStartNodeRef.Current;
+            double nx = origin.X + ((now.X - start.X) / viewport.Zoom);
+            double ny = origin.Y + ((now.Y - start.Y) / viewport.Zoom);
+
+            if (options.SnapToGrid && options.SnapGridSize > 0)
+            {
+                nx = Snap(nx, options.SnapGridSize);
+                ny = Snap(ny, options.SnapGridSize);
+            }
+
+            IReadOnlyList<AlignGuide> guideList = Array.Empty<AlignGuide>();
+            if (options.ShowAlignmentGuides)
+            {
+                (double relRenderX, double relRenderY) = EffectivePos(node);
+                double poX = box.X - relRenderX;
+                double poY = box.Y - relRenderY;
+                (nx, ny, guideList) = AlignSnap(node, nx, ny, poX, poY, boxes, options.AlignmentThreshold);
+            }
+
+            return (nx, ny, guideList);
+        }
+
+        foreach (FlowBox box in OrderedBoxes(boxes.Values, selectedNodeIds, nodeById))
         {
             worldChildren.Add(BuildNode(box));
+        }
+
+        foreach (AlignGuide guide in guides)
+        {
+            var guideBrush = new SolidColorBrush(theme.Accent);
+            worldChildren.Add(guide.Vertical
+                ? Rectangle().Width(1).Height(Math.Max(1, guide.End - guide.Start)).Fill(guideBrush).Canvas(guide.Pos, guide.Start).WithKey($"rf-guide-v-{guide.Pos:F0}-{guide.Start:F0}")
+                : Rectangle().Width(Math.Max(1, guide.End - guide.Start)).Height(1).Fill(guideBrush).Canvas(guide.Start, guide.Pos).WithKey($"rf-guide-h-{guide.Pos:F0}-{guide.Start:F0}"));
         }
 
         if (pending is not null)
@@ -408,6 +519,22 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
             layers.Add(Grid(new[] { GridSize.Star() }, new[] { GridSize.Star() }, Props.Overlays.ToArray()));
         }
 
+        if (marquee is not null)
+        {
+            double mx = Math.Min(marquee.X0, marquee.X1);
+            double my = Math.Min(marquee.Y0, marquee.Y1);
+            double mw = Math.Abs(marquee.X1 - marquee.X0);
+            double mh = Math.Abs(marquee.Y1 - marquee.Y0);
+            layers.Add(Canvas(
+                Rectangle()
+                    .Width(mw)
+                    .Height(mh)
+                    .Fill(new SolidColorBrush(Color.FromArgb(40, theme.Accent.R, theme.Accent.G, theme.Accent.B)))
+                    .WithBorder(new SolidColorBrush(theme.Accent), 1)
+                    .Canvas(mx, my))
+                .WithKey("rf-marquee"));
+        }
+
         return Grid(new[] { GridSize.Star() }, new[] { GridSize.Star() }, layers.ToArray())
             .Background(new SolidColorBrush(theme.Canvas))
             .Set(g => paneRef.Current = g)
@@ -423,9 +550,24 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
             })
             .OnPointerPressed((sender, args) =>
             {
-                setSelectedNodeId(null);
-                setSelectedEdgeId(null);
+                bool shift = args.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift);
+                if (!shift)
+                {
+                    setSelectedNodeIds(new HashSet<string>());
+                    setSelectedEdgeId(null);
+                }
+
                 (sender as UIElement)?.Focus(FocusState.Programmatic);
+
+                if (options.NodesSelectable && (options.SelectionOnDrag || shift))
+                {
+                    Point sp = args.GetCurrentPoint(sender as UIElement).Position;
+                    marqueeingRef.Current = true;
+                    marqueeStartRef.Current = sp;
+                    setMarquee(new MarqueeRect(sp.X, sp.Y, sp.X, sp.Y));
+                    (sender as UIElement)?.CapturePointer(args.Pointer);
+                    return;
+                }
 
                 if (!options.PanOnDrag)
                 {
@@ -445,6 +587,15 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
                     double cx = cs.Sx + ((now.X - cs.ScreenX) / viewport.Zoom);
                     double cy = cs.Sy + ((now.Y - cs.ScreenY) / viewport.Zoom);
                     setPending(new PendingConnection(cs.Sx, cs.Sy, cs.Side, cx, cy));
+                    args.Handled = true;
+                    return;
+                }
+
+                if (marqueeingRef.Current)
+                {
+                    Point sp = args.GetCurrentPoint(sender as UIElement).Position;
+                    Point s0 = marqueeStartRef.Current;
+                    setMarquee(new MarqueeRect(s0.X, s0.Y, sp.X, sp.Y));
                     args.Handled = true;
                     return;
                 }
@@ -479,6 +630,38 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
                     connectingRef.Current = null;
                     setPending(null);
                     (sender as UIElement)?.ReleasePointerCapture(args.Pointer);
+                    args.Handled = true;
+                    return;
+                }
+
+                if (marqueeingRef.Current)
+                {
+                    Point sp = args.GetCurrentPoint(sender as UIElement).Position;
+                    Point s0 = marqueeStartRef.Current;
+                    marqueeingRef.Current = false;
+                    setMarquee(null);
+                    (sender as UIElement)?.ReleasePointerCapture(args.Pointer);
+
+                    double wx0 = (Math.Min(s0.X, sp.X) - viewport.X) / viewport.Zoom;
+                    double wy0 = (Math.Min(s0.Y, sp.Y) - viewport.Y) / viewport.Zoom;
+                    double ww = Math.Abs(sp.X - s0.X) / viewport.Zoom;
+                    double wh = Math.Abs(sp.Y - s0.Y) / viewport.Zoom;
+                    var selRect = new Rect(wx0, wy0, ww, wh);
+                    var sel = new HashSet<string>();
+                    foreach (FlowBox b in boxes.Values)
+                    {
+                        if (b.Node.Hidden || !(options.NodesSelectable && b.Node.Selectable))
+                        {
+                            continue;
+                        }
+
+                        if (RectsIntersect(selRect, new Rect(b.X, b.Y, b.Node.Width, b.Node.Height)))
+                        {
+                            sel.Add(b.Node.Id);
+                        }
+                    }
+
+                    setSelectedNodeIds(sel);
                     args.Handled = true;
                     return;
                 }
@@ -535,6 +718,48 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
     /// <summary>A themed handle dot for custom node content (React Flow's <c>Handle</c>).</summary>
     public static Element Handle(ReactorFlowPosition position, double size = 10, Color? color = null)
         => Component<ReactorFlowHandle, ReactorFlowHandleProps>(new ReactorFlowHandleProps(position, size, color));
+
+    /// <summary>
+    /// A floating toolbar pinned above (or below) a node, shown while it is selected — React Flow's
+    /// <c>&lt;NodeToolbar&gt;</c>. Compose it inside a <c>Canvas</c>-based custom node renderer alongside
+    /// the node body; it positions itself outside the node bounds and does not affect layout.
+    /// </summary>
+    public static Element NodeToolbar(
+        ReactorFlowNodeContext ctx,
+        Element content,
+        ReactorFlowPosition position = ReactorFlowPosition.Top,
+        double offset = 10,
+        bool? isVisible = null)
+    {
+        if (!(isVisible ?? ctx.Selected))
+        {
+            return Canvas().WithKey("rf-node-toolbar");
+        }
+
+        const double barHeight = 40;
+        double y = position == ReactorFlowPosition.Bottom ? ctx.Height + offset : -(offset + barHeight);
+        return Canvas(content.HAlign(HorizontalAlignment.Center).VAlign(VerticalAlignment.Center))
+            .Width(ctx.Width)
+            .Height(barHeight)
+            .Canvas(0, y)
+            .WithKey("rf-node-toolbar");
+    }
+
+    /// <summary>
+    /// Corner resize handles for a node, shown while it is selected — React Flow's
+    /// <c>&lt;NodeResizer&gt;</c>. Compose it inside a <c>Canvas</c>-based custom node renderer;
+    /// dragging a handle emits dimension (and, for top/left handles, position) changes through
+    /// <see cref="ReactorFlowProps.OnNodesChange"/>, so wire that with
+    /// <see cref="ApplyNodeChanges"/> for the resize to take effect.
+    /// </summary>
+    public static Element NodeResizer(
+        ReactorFlowNodeContext ctx,
+        double minWidth = 40,
+        double minHeight = 30,
+        Color? color = null,
+        bool visibleWhenSelectedOnly = true)
+        => Component<ReactorFlowNodeResizer, ReactorFlowNodeResizerProps>(new ReactorFlowNodeResizerProps(
+            ctx.Id, ctx.Width, ctx.Height, ctx.Node.X, ctx.Node.Y, ctx.Selected, minWidth, minHeight, color, visibleWhenSelectedOnly));
 
     // ── Pure helpers (usable without a live surface) ────────────────────────
 
@@ -736,10 +961,176 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
         return new ReactorFlowViewport(x, y, zoom);
     }
 
-    private static IEnumerable<FlowBox> OrderedBoxes(IEnumerable<FlowBox> boxes, string? selectedId)
+    private static IEnumerable<FlowBox> OrderedBoxes(
+        IEnumerable<FlowBox> boxes,
+        IReadOnlySet<string> selectedIds,
+        IReadOnlyDictionary<string, ReactorFlowNode> nodeById)
     {
-        // Render the selected node last so it sits above its peers.
-        return boxes.OrderBy(b => b.Node.Id == selectedId ? 1 : 0);
+        int Depth(ReactorFlowNode n)
+        {
+            int d = 0;
+            var guard = 0;
+            ReactorFlowNode cur = n;
+            while (cur.ParentId is string pid && nodeById.TryGetValue(pid, out ReactorFlowNode? p) && guard++ < 64)
+            {
+                d++;
+                cur = p;
+            }
+
+            return d;
+        }
+
+        // Parents render before their children; a selected node renders above its same-depth peers.
+        return boxes
+            .OrderBy(b => Depth(b.Node))
+            .ThenBy(b => selectedIds.Contains(b.Node.Id) ? 1 : 0);
+    }
+
+    private static IReadOnlySet<string> Toggle(IReadOnlySet<string> set, string id)
+    {
+        var copy = new HashSet<string>(set);
+        if (!copy.Add(id))
+        {
+            copy.Remove(id);
+        }
+
+        return copy;
+    }
+
+    private static bool RectsIntersect(Rect a, Rect b) =>
+        a.Left < b.Right && b.Left < a.Right && a.Top < b.Bottom && b.Top < a.Bottom;
+
+    private static (double Nx, double Ny, IReadOnlyList<AlignGuide> Guides) AlignSnap(
+        ReactorFlowNode node,
+        double relX,
+        double relY,
+        double parentOffX,
+        double parentOffY,
+        IReadOnlyDictionary<string, FlowBox> boxes,
+        double threshold)
+    {
+        double left = parentOffX + relX;
+        double top = parentOffY + relY;
+        double w = node.Width;
+        double h = node.Height;
+
+        double bestXDist = threshold;
+        double snapLeft = left;
+        AlignGuide? vGuide = null;
+        double bestYDist = threshold;
+        double snapTop = top;
+        AlignGuide? hGuide = null;
+
+        (double Line, double ToLeft)[] candX = { (left, 0), (left + (w / 2), -w / 2), (left + w, -w) };
+        (double Line, double ToTop)[] candY = { (top, 0), (top + (h / 2), -h / 2), (top + h, -h) };
+
+        foreach (FlowBox b in boxes.Values)
+        {
+            if (b.Node.Id == node.Id || b.Node.Hidden)
+            {
+                continue;
+            }
+
+            double oLeft = b.X, oTop = b.Y, oW = b.Node.Width, oH = b.Node.Height;
+            double[] otherX = { oLeft, oLeft + (oW / 2), oLeft + oW };
+            double[] otherY = { oTop, oTop + (oH / 2), oTop + oH };
+
+            foreach ((double Line, double ToLeft) c in candX)
+            {
+                foreach (double o in otherX)
+                {
+                    double d = Math.Abs(c.Line - o);
+                    if (d < bestXDist)
+                    {
+                        bestXDist = d;
+                        snapLeft = o + c.ToLeft;
+                        vGuide = new AlignGuide(true, o, Math.Min(top, oTop), Math.Max(top + h, oTop + oH));
+                    }
+                }
+            }
+
+            foreach ((double Line, double ToTop) c in candY)
+            {
+                foreach (double o in otherY)
+                {
+                    double d = Math.Abs(c.Line - o);
+                    if (d < bestYDist)
+                    {
+                        bestYDist = d;
+                        snapTop = o + c.ToTop;
+                        hGuide = new AlignGuide(false, o, Math.Min(left, oLeft), Math.Max(left + w, oLeft + oW));
+                    }
+                }
+            }
+        }
+
+        var guides = new List<AlignGuide>(2);
+        if (vGuide is not null)
+        {
+            guides.Add(vGuide);
+        }
+
+        if (hGuide is not null)
+        {
+            guides.Add(hGuide);
+        }
+
+        return (snapLeft - parentOffX, snapTop - parentOffY, guides);
+    }
+
+    /// <summary>
+    /// Snaps a coordinate to the nearest multiple of <paramref name="grid"/> (React Flow's
+    /// <c>snapToGrid</c>). A non-positive grid returns the value unchanged.
+    /// </summary>
+    public static double Snap(double value, double grid) => grid <= 0 ? value : Math.Round(value / grid) * grid;
+
+    /// <summary>
+    /// Returns the nodes whose bounds intersect the viewport (expanded by <paramref name="margin"/>) —
+    /// the culling behind <see cref="ReactorFlowOptions.OnlyRenderVisibleElements"/>. Node positions
+    /// are treated as absolute; use <see cref="GetAbsolutePosition"/> to flatten a sub-flow first.
+    /// </summary>
+    public static IReadOnlyList<ReactorFlowNode> GetVisibleNodes(
+        IReadOnlyList<ReactorFlowNode> nodes,
+        ReactorFlowViewport viewport,
+        Size paneSize,
+        double margin = 0)
+    {
+        if (paneSize.Width <= 0 || paneSize.Height <= 0 || viewport.Zoom <= 0)
+        {
+            return nodes;
+        }
+
+        double left = (-viewport.X - margin) / viewport.Zoom;
+        double top = (-viewport.Y - margin) / viewport.Zoom;
+        double right = (paneSize.Width - viewport.X + margin) / viewport.Zoom;
+        double bottom = (paneSize.Height - viewport.Y + margin) / viewport.Zoom;
+        var vr = new Rect(left, top, Math.Max(0, right - left), Math.Max(0, bottom - top));
+        return nodes.Where(n => !n.Hidden && RectsIntersect(vr, new Rect(n.X, n.Y, n.Width, n.Height))).ToList();
+    }
+
+    /// <summary>
+    /// Resolves a node's absolute (world) position by summing its relative offset with its
+    /// parent chain — the flattening behind sub-flows (React Flow's parent/child model).
+    /// </summary>
+    public static (double X, double Y) GetAbsolutePosition(string nodeId, IReadOnlyList<ReactorFlowNode> nodes)
+    {
+        var byId = nodes.ToDictionary(n => n.Id);
+        if (!byId.TryGetValue(nodeId, out ReactorFlowNode? node))
+        {
+            return (0, 0);
+        }
+
+        double x = node.X, y = node.Y;
+        var guard = 0;
+        ReactorFlowNode cur = node;
+        while (cur.ParentId is string pid && byId.TryGetValue(pid, out ReactorFlowNode? p) && guard++ < 64)
+        {
+            x += p.X;
+            y += p.Y;
+            cur = p;
+        }
+
+        return (x, y);
     }
 
     private static IReadOnlyDictionary<string, (double X, double Y)> With(

@@ -216,3 +216,105 @@ public class FitViewTests
         Assert.Equal(0.25, vp.Zoom, precision: 6);
     }
 }
+
+public class SnapTests
+{
+    [Theory]
+    [InlineData(0, 15, 0)]
+    [InlineData(7, 15, 0)]
+    [InlineData(8, 15, 15)]
+    [InlineData(22, 15, 15)]
+    [InlineData(23, 15, 30)]
+    [InlineData(-7, 15, 0)]
+    [InlineData(-8, 15, -15)]
+    public void SnapsToNearestMultiple(double value, double grid, double expected)
+    {
+        Assert.Equal(expected, ReactorFlow.Snap(value, grid), precision: 6);
+    }
+
+    [Fact]
+    public void NonPositiveGrid_ReturnsValueUnchanged()
+    {
+        Assert.Equal(42.5, ReactorFlow.Snap(42.5, 0), precision: 6);
+        Assert.Equal(42.5, ReactorFlow.Snap(42.5, -5), precision: 6);
+    }
+}
+
+public class GetVisibleNodesTests
+{
+    private static IReadOnlyList<ReactorFlowNode> Nodes() => new List<ReactorFlowNode>
+    {
+        new("onscreen", 0, 0, 100, 50),
+        new("offscreen", 5000, 5000, 100, 50),
+    };
+
+    [Fact]
+    public void CullsNodesOutsideViewport()
+    {
+        var visible = ReactorFlow.GetVisibleNodes(
+            Nodes(),
+            new ReactorFlowViewport(0, 0, 1),
+            new Size(800, 600));
+
+        Assert.Equal(new[] { "onscreen" }, visible.Select(n => n.Id));
+    }
+
+    [Fact]
+    public void MarginExpandsVisibleRegion()
+    {
+        var nodes = new[] { new ReactorFlowNode("just-out", 820, 0, 100, 50) };
+
+        var withoutMargin = ReactorFlow.GetVisibleNodes(nodes, new ReactorFlowViewport(0, 0, 1), new Size(800, 600));
+        var withMargin = ReactorFlow.GetVisibleNodes(nodes, new ReactorFlowViewport(0, 0, 1), new Size(800, 600), margin: 200);
+
+        Assert.Empty(withoutMargin);
+        Assert.Single(withMargin);
+    }
+
+    [Fact]
+    public void ZeroPane_ReturnsAllNodes()
+    {
+        var nodes = Nodes();
+        var visible = ReactorFlow.GetVisibleNodes(nodes, new ReactorFlowViewport(), new Size(0, 0));
+
+        Assert.Equal(nodes.Count, visible.Count);
+    }
+}
+
+public class GetAbsolutePositionTests
+{
+    private static IReadOnlyList<ReactorFlowNode> Nodes() => new List<ReactorFlowNode>
+    {
+        new("group", 100, 100, 400, 300),
+        new("child", 20, 30, 80, 40, ParentId: "group"),
+        new("grandchild", 5, 5, 20, 20, ParentId: "child"),
+        new("free", 700, 700, 50, 50),
+    };
+
+    [Fact]
+    public void ChildPositionIsRelativeToParent()
+    {
+        var (x, y) = ReactorFlow.GetAbsolutePosition("child", Nodes());
+
+        Assert.Equal(120, x, precision: 6);
+        Assert.Equal(130, y, precision: 6);
+    }
+
+    [Fact]
+    public void NestedChild_SumsWholeParentChain()
+    {
+        var (x, y) = ReactorFlow.GetAbsolutePosition("grandchild", Nodes());
+
+        Assert.Equal(125, x, precision: 6);
+        Assert.Equal(135, y, precision: 6);
+    }
+
+    [Fact]
+    public void RootNode_ReturnsOwnPosition()
+    {
+        var (x, y) = ReactorFlow.GetAbsolutePosition("free", Nodes());
+
+        Assert.Equal(700, x, precision: 6);
+        Assert.Equal(700, y, precision: 6);
+    }
+}

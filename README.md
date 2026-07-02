@@ -59,6 +59,10 @@ public sealed class MyBoard : Component
 | `onNodesChange` / `applyNodeChanges` | `OnNodesChange` / `ReactorFlow.ApplyNodeChanges` |
 | `onEdgesChange` / `applyEdgeChanges` | `OnEdgesChange` / `ReactorFlow.ApplyEdgeChanges` |
 | `getConnectedEdges(node, edges)` | `ReactorFlow.GetConnectedEdges(nodeId, edges)` |
+| `snapToGrid` / `snapGrid` | `ReactorFlowOptions.SnapToGrid` / `SnapGridSize` |
+| `onlyRenderVisibleElements` | `ReactorFlowOptions.OnlyRenderVisibleElements` |
+| `parentId` (sub-flows) | `ReactorFlowNode.ParentId` |
+| `<NodeResizer />` / `<NodeToolbar />` | `ReactorFlow.NodeResizer` / `ReactorFlow.NodeToolbar` |
 | `<Background />` | `ReactorFlow.Background(variant, gap, size, color)` |
 | `<MiniMap />` | `ReactorFlow.MiniMap(corner, width, margin)` |
 | `<Controls />` | `ReactorFlow.Controls(corner, showZoom, showFitView, margin)` |
@@ -100,17 +104,27 @@ Each edge supports a `Label`, a `Color`, `StrokeWidth`, and `Animated` marching-
 Nodes and edges are selectable and deletable out of the box:
 
 - Click a node or edge to select it; the selection is highlighted. Edge clicks report through `OnEdgeClick` and are hit-tested via a transparent hit path, so thin edges are still easy to click.
-- Press <kbd>Delete</kbd> or <kbd>Backspace</kbd> to remove the selected element. Deleting a node cascades to its connected edges — the removals are emitted through `OnNodesChange` / `OnEdgesChange`, so wire both (with `ApplyNodeChanges` / `ApplyEdgeChanges`) to keep your state in sync.
+- <kbd>Shift</kbd>+drag on the pane rubber-bands a **marquee** multi-select; <kbd>Shift</kbd>+click toggles a node in the selection (`SelectionOnDrag` makes a plain drag select).
+- Press <kbd>Delete</kbd> or <kbd>Backspace</kbd> to remove the selection. Deleting a node cascades to its connected edges — the removals are emitted through `OnNodesChange` / `OnEdgesChange`, so wire both (with `ApplyNodeChanges` / `ApplyEdgeChanges`) to keep your state in sync.
 - Reject invalid connections before they commit with `IsValidConnection` — return `false` to veto a drag-to-connect gesture before `OnConnect` fires.
 - Toggle behavior globally through `ReactorFlowOptions`: `NodesDraggable`, `NodesSelectable`, `EdgesSelectable`, `ElementsDeletable`, and `FitViewOnInit`.
 
+## Sub-flows, resizing & big graphs
+
+- **Grouping** — set `ReactorFlowNode.ParentId` to nest a node inside another; its position becomes relative and it moves with the parent. `ReactorFlow.GetAbsolutePosition` flattens the chain.
+- **NodeResizer / NodeToolbar** — compose `ReactorFlow.NodeResizer(ctx, …)` and `ReactorFlow.NodeToolbar(ctx, …)` inside a `Canvas`-based custom node for corner resize handles and a floating toolbar shown while selected.
+- **Snap & guides** — `SnapToGrid` / `SnapGridSize` snap dragged nodes to a grid; `ShowAlignmentGuides` snaps to neighbors' edges/centers and draws guide lines.
+- **Virtualization** — `OnlyRenderVisibleElements` culls off-screen nodes/edges for large graphs (`ReactorFlow.GetVisibleNodes` exposes it as a pure helper).
+
+See the [docs](docs/README.md) for full guides and the API reference.
+
 ## Options
 
-`ReactorFlowOptions` controls zoom limits, pan/zoom gestures, handle sizes, corner radius, the connect snap threshold, and the interaction toggles above. Pass it via `ReactorFlowProps.Options`.
+`ReactorFlowOptions` controls zoom limits, pan/zoom gestures, handle sizes, corner radius, the connect snap threshold, snap-to-grid, alignment guides, virtualization, and the interaction toggles above. Pass it via `ReactorFlowProps.Options`.
 
 ## Sample
 
-The [sample app](samples/Reactor.Community.ReactorFlow.Sample) is a self-contained board with four node types (including an interactive stateful counter node), ports on all four sides, labeled / smooth-step / animated edges, drag-to-connect, pan/zoom, and the `Background` / `MiniMap` / `Controls` / `Panel` chrome.
+The [sample app](samples/Reactor.Community.ReactorFlow.Sample) is a self-contained board with several node types (including an interactive stateful counter, a sub-flow group with child nodes, and a resizable node with a `NodeToolbar` + `NodeResizer`), ports on all four sides, labeled / smooth-step / animated edges, drag-to-connect, marquee multi-select, alignment guides, pan/zoom, and the `Background` / `MiniMap` / `Controls` / `Panel` chrome.
 
 ```
 dotnet run --project samples/Reactor.Community.ReactorFlow.Sample

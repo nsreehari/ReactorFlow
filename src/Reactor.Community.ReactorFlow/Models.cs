@@ -83,7 +83,9 @@ public sealed record ReactorFlowPort(
 /// <summary>
 /// A graph node as a pure data record. Visual content is produced by a renderer looked up
 /// from <see cref="ReactorFlowProps.NodeTypes"/> by <paramref name="Type"/>; the node itself
-/// carries only layout and behavior data.
+/// carries only layout and behavior data. Set <paramref name="ParentId"/> to nest the node inside
+/// another (a sub-flow / group): its <paramref name="X"/>/<paramref name="Y"/> are then interpreted
+/// relative to the parent, and moving the parent moves the child with it.
 /// </summary>
 public sealed record ReactorFlowNode(
     string Id,
@@ -96,7 +98,8 @@ public sealed record ReactorFlowNode(
     IReadOnlyList<ReactorFlowPort>? Ports = null,
     bool Hidden = false,
     bool Draggable = true,
-    bool Selectable = true);
+    bool Selectable = true,
+    string? ParentId = null);
 
 /// <summary>
 /// Context handed to a node renderer (React Flow's <c>NodeProps</c> analogue). Exposes the
@@ -236,7 +239,8 @@ public sealed record ReactorFlowContextValue(
     Action<ReactorFlowViewport> SetViewport,
     Action ZoomIn,
     Action ZoomOut,
-    Action FitView);
+    Action FitView,
+    Action<IReadOnlyList<ReactorFlowNodeChange>> ReportNodesChange);
 
 /// <summary>Ambient context flowed from <see cref="ReactorFlow"/> to the elements it renders.</summary>
 public static class ReactorFlowContext
@@ -251,7 +255,8 @@ public static class ReactorFlowContext
         SetViewport: _ => { },
         ZoomIn: () => { },
         ZoomOut: () => { },
-        FitView: () => { }));
+        FitView: () => { },
+        ReportNodesChange: _ => { }));
 }
 
 /// <summary>
@@ -275,7 +280,14 @@ public sealed record ReactorFlowOptions(
     bool NodesSelectable = true,
     bool EdgesSelectable = true,
     bool ElementsDeletable = true,
-    bool FitViewOnInit = false);
+    bool FitViewOnInit = false,
+    bool SnapToGrid = false,
+    double SnapGridSize = 15,
+    bool ShowAlignmentGuides = false,
+    double AlignmentThreshold = 6,
+    bool OnlyRenderVisibleElements = false,
+    double VirtualizationMargin = 200,
+    bool SelectionOnDrag = false);
 
 /// <summary>
 /// Props for <see cref="ReactorFlow"/>. Follows React Flow's public vocabulary: data-only

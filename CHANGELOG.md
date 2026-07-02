@@ -17,6 +17,13 @@ Makes the graph fully editable.
 - `GetConnectedEdges(nodeId, edges)` pure helper (React Flow's `getConnectedEdges`).
 - Interaction toggles on `ReactorFlowOptions`: `NodesDraggable`, `NodesSelectable`, `EdgesSelectable`, `ElementsDeletable`, and `FitViewOnInit`.
 - Sample now wires `OnEdgesChange`, an `IsValidConnection` guard against self-connections, and demonstrates click-then-Delete.
+- Marquee multi-select: <kbd>Shift</kbd>+drag on the pane rubber-bands a selection; <kbd>Shift</kbd>+click toggles a node in the selection. `SelectionOnDrag` option makes a plain pane drag select. Delete now removes the whole multi-selection (with edge cascade).
+- Sub-flows / grouping: `ReactorFlowNode.ParentId` nests a node inside another; child positions are relative and the child moves with its parent. `GetAbsolutePosition(nodeId, nodes)` flattens the parent chain.
+- `NodeResizer` and `NodeToolbar` composable helpers for `Canvas`-based custom nodes — corner resize handles and a floating per-node toolbar, shown while selected. `ReportNodesChange` added to `ReactorFlowContextValue`.
+- Virtualization: `OnlyRenderVisibleElements` + `VirtualizationMargin` cull off-screen nodes/edges. `GetVisibleNodes(nodes, viewport, paneSize, margin)` exposes the culling as a pure helper.
+- Alignment guides: `ShowAlignmentGuides` + `AlignmentThreshold` snap a dragged node to its neighbors' edges/centers and draw guide lines.
+- Snap-to-grid: `SnapToGrid` + `SnapGridSize`, plus the pure `Snap(value, grid)` helper.
+- Dedicated `docs/` folder (getting started, concepts, interaction, sub-flows, NodeResizer/NodeToolbar, virtualization, API reference).
 
 ## [0.1.0-preview.1] - 2026-07-01
 

@@ -289,3 +289,148 @@ internal sealed class ReactorFlowHandle : Component<ReactorFlowHandleProps>
         _ => (HorizontalAlignment.Right, VerticalAlignment.Center),
     };
 }
+
+internal sealed record ReactorFlowNodeResizerProps(
+    string NodeId,
+    double Width,
+    double Height,
+    double X,
+    double Y,
+    bool Selected,
+    double MinWidth,
+    double MinHeight,
+    Color? Color,
+    bool VisibleWhenSelectedOnly);
+
+/// <summary>
+/// Corner resize handles for a node (React Flow's <c>&lt;NodeResizer&gt;</c>). Reads the live zoom
+/// and node-change dispatch from <see cref="ReactorFlowContext"/>; dragging a handle reports
+/// dimension (and top/left position) changes through <see cref="ReactorFlowContextValue.ReportNodesChange"/>.
+/// </summary>
+internal sealed class ReactorFlowNodeResizer : Component<ReactorFlowNodeResizerProps>
+{
+    private enum Corner
+    {
+        TopLeft,
+        TopRight,
+        BottomLeft,
+        BottomRight,
+    }
+
+    public override Element Render()
+    {
+        ReactorFlowContextValue ctx = UseContext(ReactorFlowContext.Current);
+        var dragRef = UseRef<(Corner Corner, Point Start, double X, double Y, double W, double H)?>(null);
+
+        if (Props.VisibleWhenSelectedOnly && !Props.Selected)
+        {
+            return Canvas().WithKey("rf-resizer");
+        }
+
+        Color color = Props.Color ?? ctx.Theme.Accent;
+        const double s = 10;
+
+        Element Handle(Corner corner, double hx, double hy) => Rectangle()
+            .Width(s)
+            .Height(s)
+            .Fill(new SolidColorBrush(color))
+            .WithBorder(new SolidColorBrush(ctx.Theme.Surface), 2)
+            .CornerRadius(2)
+            .Canvas(hx - (s / 2), hy - (s / 2))
+            .OnPointerPressed((sender, args) =>
+            {
+                dragRef.Current = (corner, args.GetCurrentPoint(null).Position, Props.X, Props.Y, Props.Width, Props.Height);
+                (sender as UIElement)?.CapturePointer(args.Pointer);
+                args.Handled = true;
+            })
+            .OnPointerMoved((sender, args) =>
+            {
+                if (dragRef.Current is not { } d)
+                {
+                    return;
+                }
+
+                double zoom = ctx.Viewport.Zoom <= 0 ? 1 : ctx.Viewport.Zoom;
+                Point now = args.GetCurrentPoint(null).Position;
+                double dx = (now.X - d.Start.X) / zoom;
+                double dy = (now.Y - d.Start.Y) / zoom;
+                double nx = d.X, ny = d.Y, nw = d.W, nh = d.H;
+
+                switch (d.Corner)
+                {
+                    case Corner.TopLeft:
+                        nx = d.X + dx;
+                        ny = d.Y + dy;
+                        nw = d.W - dx;
+                        nh = d.H - dy;
+                        break;
+                    case Corner.TopRight:
+                        ny = d.Y + dy;
+                        nw = d.W + dx;
+                        nh = d.H - dy;
+                        break;
+                    case Corner.BottomLeft:
+                        nx = d.X + dx;
+                        nw = d.W - dx;
+                        nh = d.H + dy;
+                        break;
+                    default:
+                        nw = d.W + dx;
+                        nh = d.H + dy;
+                        break;
+                }
+
+                if (nw < Props.MinWidth)
+                {
+                    if (d.Corner is Corner.TopLeft or Corner.BottomLeft)
+                    {
+                        nx = d.X + (d.W - Props.MinWidth);
+                    }
+
+                    nw = Props.MinWidth;
+                }
+
+                if (nh < Props.MinHeight)
+                {
+                    if (d.Corner is Corner.TopLeft or Corner.TopRight)
+                    {
+                        ny = d.Y + (d.H - Props.MinHeight);
+                    }
+
+                    nh = Props.MinHeight;
+                }
+
+                var changes = new List<ReactorFlowNodeChange>
+                {
+                    new ReactorFlowNodeDimensionsChange(Props.NodeId, nw, nh),
+                };
+                if (nx != d.X || ny != d.Y)
+                {
+                    changes.Add(new ReactorFlowNodePositionChange(Props.NodeId, nx, ny, Dragging: true));
+                }
+
+                ctx.ReportNodesChange(changes);
+                args.Handled = true;
+            })
+            .OnPointerReleased((sender, args) =>
+            {
+                if (dragRef.Current is null)
+                {
+                    return;
+                }
+
+                dragRef.Current = null;
+                (sender as UIElement)?.ReleasePointerCapture(args.Pointer);
+                args.Handled = true;
+            });
+
+        return Canvas(
+                Handle(Corner.TopLeft, 0, 0),
+                Handle(Corner.TopRight, Props.Width, 0),
+                Handle(Corner.BottomLeft, 0, Props.Height),
+                Handle(Corner.BottomRight, Props.Width, Props.Height))
+            .Width(Props.Width)
+            .Height(Props.Height)
+            .WithKey("rf-resizer");
+    }
+}
