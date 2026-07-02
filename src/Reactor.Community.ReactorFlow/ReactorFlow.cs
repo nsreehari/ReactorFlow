@@ -500,7 +500,7 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
 
             var nodeChildren = new List<Element>
             {
-                ResolveRenderer(node.Type)(ctx).Width(node.Width).Height(node.Height),
+                ResolveRenderer(node.Type)(ctx).Width(node.Width),
             };
 
             if (selected)
@@ -795,8 +795,16 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
         return Grid(new[] { GridSize.Star() }, new[] { GridSize.Star() }, layers.ToArray())
             .Background(new SolidColorBrush(theme.Canvas))
             .Ref(paneRef)
+            .Set(ApplyPaneClip)
             .IsTabStop(true)
-            .OnSizeChanged((sender, args) => setPaneSize(args.NewSize))
+            .OnSizeChanged((sender, args) =>
+            {
+                setPaneSize(args.NewSize);
+                if (sender is FrameworkElement element)
+                {
+                    ApplyPaneClip(element);
+                }
+            })
             .OnKeyDown((sender, args) =>
             {
                 if (args.Key is VirtualKey.Delete or VirtualKey.Back)
@@ -1569,6 +1577,23 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
 
     private static bool RectsIntersect(Rect a, Rect b) =>
         a.Left < b.Right && b.Left < a.Right && a.Top < b.Bottom && b.Top < a.Bottom;
+
+    // WinUI panels do not clip children to their bounds by default. ReactorFlow's translated/scaled
+    // world Canvas can otherwise paint outside the viewport and over screen-space overlays like the
+    // minimap, making the minimap viewport appear inconsistent with what the user sees. Keep a clip
+    // rectangle synced to the pane's actual size so only the true viewport is visible.
+    private static void ApplyPaneClip(FrameworkElement element)
+    {
+        if (element.ActualWidth <= 0 || element.ActualHeight <= 0)
+        {
+            return;
+        }
+
+        element.Clip = new RectangleGeometry
+        {
+            Rect = new Rect(0, 0, element.ActualWidth, element.ActualHeight),
+        };
+    }
 
     internal static (double Nx, double Ny, IReadOnlyList<AlignGuide> Guides) AlignSnap(
         ReactorFlowNode node,
