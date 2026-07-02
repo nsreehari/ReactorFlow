@@ -5,6 +5,27 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0-preview.2] - 2026-07-03
+
+Content-driven node sizing, Fluent-icon controls, and editor/harness fixes.
+
+### Added
+
+- Content-driven node auto-height: a node's renderer now lays out at its intrinsic height and, when that is taller than the seeded height, the natural height is reported back through `OnNodesChange` so the committed node grows to fit (mirroring React Flow node measurement). The seeded height acts as a minimum — sizing is grow-only, and ports/anchors stay stable.
+- Fluent-icon control buttons: the zoom / fit / lock buttons in `ReactorFlow.Controls(...)` now render as crisp Fluent icon buttons instead of raw glyphs.
+- Public `ReactorFlow.ControlButton(...)` plus `Controls(extraButtons: ...)` so consumers can append themed custom control actions to the control bar.
+- `ShowInteractive` on `Controls(...)`: a built-in React Flow-style interactivity lock (padlock) that freezes/unfreezes all pointer interaction on the surface.
+
+### Fixed
+
+- Viewport clipping so content near the surface edges is no longer cut off, and node auto-height no longer clips tall content.
+- Node drag and mini-map viewport/pan: the mini-map now unions the viewport rect into its projection bounds, and dragging no longer re-parents/drops the control in the Canvas child list.
+
+### Changed
+
+- Mini-map background opacity lowered (90% → 75%).
+- The ambient flow context surface remains minimal: an in-development `FocusNode` context command was explored and removed before release, so it is not part of the public API.
+
 ## [0.4.0-preview.1] - 2026-07-02
 
 Adds an interactive mini-map, custom port content, and mini-map node scaling.
