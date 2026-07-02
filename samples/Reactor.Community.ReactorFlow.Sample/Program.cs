@@ -15,126 +15,12 @@ using static Microsoft.UI.Reactor.Factories;
 
 ReactorApp.Run<SampleApp>("Reactor.Community.ReactorFlow", width: 1040, height: 720);
 
-// Shell: a two-mode switch. "Editor" is the full getting-started board; "Persistence" is a smaller
-// board that demonstrates the two topology/persistence helpers — ReactorFlow.DeriveEdges (edges built
-// from each port's Links) and the UsePersistedFlowLayout hook (node positions/sizes + viewport restored
-// from, and written back to, a blob held by the shell). Because UsePersistedFlowLayout is a RenderContext
-// extension, the persistence board is a function component (Memo(ctx => …)) whose hook-bearing body lives
-// in PersistenceScreen.Render. The shell keeps the layout blob so it survives switching boards — drag a
-// node, switch to Editor and back, and the arrangement is restored.
+// Shell: a single getting-started board. The whole surface — nodes, edges, chrome, and the
+// UsePersistedFlowLayout persistence — lives in EditorBoard, which owns node geometry through the
+// layout hook. Every prop/param is exposed on the board's right-hand panel.
 internal sealed class SampleApp : Component
 {
-    public override Element Render()
-    {
-        (string mode, Action<string> setMode) = UseState("editor");
-        (string? persisted, Action<string?> setPersisted) = UseState<string?>(null);
-
-        Element board = mode == "persistence"
-            ? Memo(ctx => PersistenceScreen.Render(ctx, persisted, blob => setPersisted(blob)))
-            : Component<EditorBoard>();
-
-        return Grid(
-            new[] { GridSize.Star() },
-            new[] { GridSize.Auto, GridSize.Star() },
-            ModeBar(mode, setMode, persisted).Grid(row: 0),
-            board.Grid(row: 1));
-    }
-
-    private static Element ModeBar(string mode, Action<string> setMode, string? persisted)
-        => Border(
-            HStack(10,
-                TextBlock("ReactorFlow samples")
-                    .FontSize(14)
-                    .Foreground(new SolidColorBrush(Colors.White))
-                    .VAlign(Microsoft.UI.Xaml.VerticalAlignment.Center),
-                ModeButton("Editor", "editor", mode, setMode),
-                ModeButton("Persistence + DeriveEdges", "persistence", mode, setMode),
-                TextBlock(mode == "persistence"
-                        ? (string.IsNullOrEmpty(persisted)
-                            ? "layout: drag a node to persist"
-                            : $"layout: {persisted!.Length} B persisted (survives board switch)")
-                        : "the full editor board")
-                    .FontSize(11)
-                    .Foreground(new SolidColorBrush(Color.FromArgb(255, 130, 200, 255)))
-                    .VAlign(Microsoft.UI.Xaml.VerticalAlignment.Center))
-                .Margin(14, 8))
-            .Background(new SolidColorBrush(Color.FromArgb(255, 30, 30, 36)));
-
-    private static Element ModeButton(string label, string value, string mode, Action<string> setMode)
-    {
-        var button = Button(label, () => setMode(value)).AutomationName(label);
-        return mode == value ? button.AccentButton() : button;
-    }
-}
-
-// The persistence board, as a function component. `Render` is a plain static method so the hook calls
-// sit directly in a Render-named body (the analyzer treats Render / Use* methods as valid hook sites);
-// SampleApp mounts it through Memo(ctx => PersistenceScreen.Render(ctx, …)).
-internal static class PersistenceScreen
-{
-    // Demonstrates BOTH helpers. UsePersistedFlowLayout owns the controlled node positions/sizes and
-    // viewport (restored from `persisted`, committed back through `onCommit`); the base nodes declare
-    // their connections on port Links, and DeriveEdges turns that topology into the edge list.
-    public static Element Render(RenderContext ctx, string? persisted, Action<string> onCommit)
-    {
-        IReadOnlyList<ReactorFlowNode> baseNodes = ctx.UseMemo(Seed, "persist-seed");
-        PersistedFlowLayout layout = ctx.UsePersistedFlowLayout(persisted, baseNodes, onCommit);
-        IReadOnlyList<ReactorFlowEdge> edges = ReactorFlow.DeriveEdges(layout.Nodes);
-
-        var nodeTypes = new Dictionary<string, Func<ReactorFlowNodeContext, Element>>
-        {
-            ["input"] = c => EditorBoard.NodeCard(c, EditorBoard.Indigo),
-            ["step"] = c => EditorBoard.NodeCard(c, EditorBoard.Teal),
-            ["output"] = c => EditorBoard.NodeCard(c, EditorBoard.Rose),
-        };
-
-        return Component<ReactorFlow, ReactorFlowProps>(new ReactorFlowProps(
-            Nodes: layout.Nodes,
-            Edges: edges,
-            NodeTypes: nodeTypes,
-            Viewport: layout.Viewport,
-            OnNodesChange: layout.OnNodesChange,
-            OnViewportChange: layout.OnViewportChange,
-            Options: new ReactorFlowOptions(ShowAlignmentGuides: true),
-            Background: ReactorFlow.Background(ReactorFlowBackgroundVariant.Dots, gap: 26),
-            Overlays: new[]
-            {
-                ReactorFlow.Controls(ReactorFlowCorner.BottomLeft),
-                ReactorFlow.Panel(ReactorFlowCorner.TopLeft, Hint()),
-            }));
-    }
-
-    private static Element Hint()
-        => Border(
-            VStack(2,
-                TextBlock("Edges from port Links • layout persisted")
-                    .FontSize(13)
-                    .Foreground(new SolidColorBrush(Colors.White)),
-                TextBlock("These edges come from ReactorFlow.DeriveEdges (no edge list). Drag a node or pan/zoom — the layout is written to a blob and restored when you switch boards.")
-                    .FontSize(11)
-                    .Foreground(new SolidColorBrush(Color.FromArgb(210, 255, 255, 255))))
-                .Margin(14, 10))
-            .Background(new SolidColorBrush(Color.FromArgb(220, 40, 40, 48)))
-            .CornerRadius(10);
-
-    private static IReadOnlyList<ReactorFlowNode> Seed() => new List<ReactorFlowNode>
-    {
-        new("ingest", 120, 200, 170, 74, Type: "input", Data: "Ingest",
-            Ports: new[]
-            {
-                new ReactorFlowPort("out", ReactorFlowPosition.Right,
-                    Links: new[] { new ReactorFlowPortLink("transform", "in", Label: "raw") }),
-            }),
-        new("transform", 400, 200, 170, 74, Type: "step", Data: "Transform",
-            Ports: new[]
-            {
-                new ReactorFlowPort("in", ReactorFlowPosition.Left),
-                new ReactorFlowPort("out", ReactorFlowPosition.Right,
-                    Links: new[] { new ReactorFlowPortLink("sink", "in", Label: "clean", Animated: true) }),
-            }),
-        new("sink", 680, 200, 170, 74, Type: "output", Data: "Sink",
-            Ports: new[] { new ReactorFlowPort("in", ReactorFlowPosition.Left) }),
-    };
+    public override Element Render() => Component<EditorBoard>();
 }
 
 internal sealed class EditorBoard : Component
@@ -143,11 +29,39 @@ internal sealed class EditorBoard : Component
     internal static readonly Color Teal = Color.FromArgb(255, 0, 150, 136);
     internal static readonly Color Rose = Color.FromArgb(255, 216, 76, 112);
 
-    public override Element Render()
+    public override Element Render() => RenderEachTime(ctx => Render(ctx));
+
+    private static Element Render(RenderContext ctx)
     {
-        (IReadOnlyList<ReactorFlowNode> nodes, Action<IReadOnlyList<ReactorFlowNode>> setNodes) = UseState(SeedNodes());
-        (IReadOnlyList<ReactorFlowEdge> edges, Action<IReadOnlyList<ReactorFlowEdge>> setEdges) = UseState(SeedEdges());
-        (string status, Action<string> setStatus) = UseState("ready");
+        (IReadOnlyList<ReactorFlowEdge> edges, Action<IReadOnlyList<ReactorFlowEdge>> setEdges) = ctx.UseState(SeedEdges());
+        (string status, Action<string> setStatus) = ctx.UseState("ready");
+
+        // Live-editable props surfaced on the right panel (corner combos use index 0 = Off,
+        // 1..4 = the four corners). Change any of these and the ReactorFlow surface re-renders.
+        (int miniMapIndex, Action<int> setMiniMapIndex) = ctx.UseState(4);   // Bottom-right
+        (int controlsIndex, Action<int> setControlsIndex) = ctx.UseState(3); // Bottom-left
+        (int panelIndex, Action<int> setPanelIndex) = ctx.UseState(1);       // Top-left
+        (int backgroundIndex, Action<int> setBackgroundIndex) = ctx.UseState(0); // Dots
+        (int colorMode, Action<int> setColorMode) = ctx.UseState(0);         // System
+        (bool snapToGrid, Action<bool> setSnapToGrid) = ctx.UseState(false);
+        (bool alignGuides, Action<bool> setAlignGuides) = ctx.UseState(true);
+        (bool panOnDrag, Action<bool> setPanOnDrag) = ctx.UseState(true);
+        (bool zoomOnScroll, Action<bool> setZoomOnScroll) = ctx.UseState(true);
+        (bool portHandles, Action<bool> setPortHandles) = ctx.UseState(true);
+        (bool edgeLabels, Action<bool> setEdgeLabels) = ctx.UseState(true);
+        (bool fitViewInit, Action<bool> setFitViewInit) = ctx.UseState(false);
+        (bool nodesDraggable, Action<bool> setNodesDraggable) = ctx.UseState(true);
+        (bool onlyVisible, Action<bool> setOnlyVisible) = ctx.UseState(true);
+        (bool miniPannable, Action<bool> setMiniPannable) = ctx.UseState(true);
+        (bool miniZoomable, Action<bool> setMiniZoomable) = ctx.UseState(true);
+        (bool miniNodesDraggable, Action<bool> setMiniNodesDraggable) = ctx.UseState(true);
+
+        // Node geometry (positions/sizes + viewport) is owned by the UsePersistedFlowLayout hook and
+        // committed to an in-memory blob — the persistence board folded into the editor. "Reset layout"
+        // clears the blob so the nodes re-seed to their starting arrangement.
+        (string? persisted, Action<string?> setPersisted) = ctx.UseState<string?>(null);
+        IReadOnlyList<ReactorFlowNode> baseNodes = ctx.UseMemo(SeedNodes, "seed");
+        PersistedFlowLayout layout = ctx.UsePersistedFlowLayout(persisted, baseNodes, blob => setPersisted(blob));
 
         var nodeTypes = new Dictionary<string, Func<ReactorFlowNodeContext, Element>>
         {
@@ -190,13 +104,56 @@ internal sealed class EditorBoard : Component
                 .CornerRadius(9),
         };
 
-        return Component<ReactorFlow, ReactorFlowProps>(new ReactorFlowProps(
-            Nodes: nodes,
+        var options = new ReactorFlowOptions(
+            PanOnDrag: panOnDrag,
+            ZoomOnScroll: zoomOnScroll,
+            ShowPortHandles: portHandles,
+            ShowEdgeLabels: edgeLabels,
+            NodesDraggable: nodesDraggable,
+            FitViewOnInit: fitViewInit,
+            SnapToGrid: snapToGrid,
+            ShowAlignmentGuides: alignGuides,
+            OnlyRenderVisibleElements: onlyVisible,
+            ColorMode: ColorModeFor(colorMode));
+
+        Element? background = backgroundIndex switch
+        {
+            0 => ReactorFlow.Background(ReactorFlowBackgroundVariant.Dots, gap: 26),
+            1 => ReactorFlow.Background(ReactorFlowBackgroundVariant.Lines, gap: 26),
+            _ => null,
+        };
+
+        var overlays = new List<Element>();
+        if (miniMapIndex != 0)
+        {
+            overlays.Add(ReactorFlow.MiniMap(new ReactorFlowMiniMapOptions(
+                CornerFor(miniMapIndex),
+                Pannable: miniPannable,
+                Zoomable: miniZoomable,
+                NodesDraggable: miniNodesDraggable,
+                NodeColor: MiniMapTint,
+                NodeScale: n => n.Type == "group" ? 1.0 : 1.35)));
+        }
+
+        if (controlsIndex != 0)
+        {
+            overlays.Add(ReactorFlow.Controls(CornerFor(controlsIndex)));
+        }
+
+        if (panelIndex != 0)
+        {
+            overlays.Add(ReactorFlow.Panel(CornerFor(panelIndex), HeaderPanel(status)));
+        }
+
+        Element flow = Component<ReactorFlow, ReactorFlowProps>(new ReactorFlowProps(
+            Nodes: layout.Nodes,
             Edges: edges,
             NodeTypes: nodeTypes,
             EdgeTypes: edgeTypes,
             PortTypes: portTypes,
-            OnNodesChange: changes => setNodes(ReactorFlow.ApplyNodeChanges(changes, nodes)),
+            Viewport: layout.Viewport,
+            OnNodesChange: layout.OnNodesChange,
+            OnViewportChange: layout.OnViewportChange,
             OnEdgesChange: changes => setEdges(ReactorFlow.ApplyEdgeChanges(changes, edges)),
             OnConnect: connection => setEdges(AddEdge(edges, connection)),
             OnReconnect: (edgeId, connection) => setEdges(ReactorFlow.ReconnectEdge(edgeId, connection, edges)),
@@ -209,23 +166,108 @@ internal sealed class EditorBoard : Component
             OnSelectionChange: ids => setStatus(ids.Count == 0 ? "selection cleared" : $"selected: {string.Join(", ", ids)}"),
             OnConnectStart: (nodeId, portId) => setStatus($"connecting from {nodeId}:{portId}"),
             OnConnectEnd: () => setStatus("connect ended"),
-            Options: new ReactorFlowOptions(
-                ShowAlignmentGuides: true,
-                OnlyRenderVisibleElements: true),
-            Background: ReactorFlow.Background(ReactorFlowBackgroundVariant.Dots, gap: 26),
-            Overlays: new[]
-            {
-                ReactorFlow.MiniMap(new ReactorFlowMiniMapOptions(
-                    ReactorFlowCorner.BottomRight,
-                    Pannable: true,
-                    Zoomable: true,
-                    NodesDraggable: true,
-                    NodeColor: MiniMapTint,
-                    NodeScale: n => n.Type == "group" ? 1.0 : 1.35)),
-                ReactorFlow.Controls(ReactorFlowCorner.BottomLeft),
-                ReactorFlow.Panel(ReactorFlowCorner.TopLeft, HeaderPanel(status)),
-            }));
+            Options: options,
+            Background: background,
+            Overlays: overlays));
+
+        string[] corners = { "Off", "Top-left", "Top-right", "Bottom-left", "Bottom-right" };
+        Element rightPanel = Border(
+            ScrollView(
+                VStack(10,
+                    VStack(2,
+                        TextBlock("Reactor.Community.ReactorFlow")
+                            .FontSize(15)
+                            .Bold()
+                            .Foreground(new SolidColorBrush(Color.FromArgb(255, 22, 32, 48))),
+                        TextBlock("Interactive sample")
+                            .FontSize(11)
+                            .Foreground(new SolidColorBrush(Color.FromArgb(255, 70, 88, 110)))),
+                    TextBlock("Props")
+                        .FontSize(13)
+                        .Bold()
+                        .Foreground(new SolidColorBrush(Color.FromArgb(255, 22, 32, 48))),
+
+                    // Chrome — the opt-in overlays and their placement.
+                    GroupHeader("Chrome"),
+                    LabeledCombo("MiniMap", corners, miniMapIndex, setMiniMapIndex),
+                    LabeledCombo("Controls", corners, controlsIndex, setControlsIndex),
+                    LabeledCombo("Panel", corners, panelIndex, setPanelIndex),
+                    LabeledCombo("Background", new[] { "Dots", "Lines", "None" }, backgroundIndex, setBackgroundIndex),
+                    LabeledCombo("Color mode", new[] { "System", "Light", "Dark" }, colorMode, setColorMode),
+
+                    // Interaction — pan / zoom and node manipulation.
+                    GroupHeader("Interaction"),
+                    PropCheck("Pan on drag", panOnDrag, setPanOnDrag),
+                    PropCheck("Zoom on scroll", zoomOnScroll, setZoomOnScroll),
+                    PropCheck("Nodes draggable", nodesDraggable, setNodesDraggable),
+                    PropCheck("Snap to grid", snapToGrid, setSnapToGrid),
+                    PropCheck("Align guides", alignGuides, setAlignGuides),
+
+                    // Rendering — what the flow surface draws.
+                    GroupHeader("Rendering"),
+                    PropCheck("Port handles", portHandles, setPortHandles),
+                    PropCheck("Edge labels", edgeLabels, setEdgeLabels),
+                    PropCheck("Only visible", onlyVisible, setOnlyVisible),
+                    PropCheck("Fit view on init", fitViewInit, setFitViewInit),
+
+                    // MiniMap — behaviour of the overview inset.
+                    GroupHeader("MiniMap"),
+                    PropCheck("MiniMap pannable", miniPannable, setMiniPannable),
+                    PropCheck("MiniMap zoomable", miniZoomable, setMiniZoomable),
+                    PropCheck("MiniMap node-drag", miniNodesDraggable, setMiniNodesDraggable),
+                    TextBlock("Layout persistence")
+                        .FontSize(13)
+                        .Bold()
+                        .Foreground(new SolidColorBrush(Color.FromArgb(255, 22, 32, 48))),
+                    TextBlock(string.IsNullOrEmpty(persisted)
+                            ? "drag a node to persist layout"
+                            : $"{persisted!.Length} B saved — Reset re-seeds")
+                        .FontSize(11)
+                        .Foreground(new SolidColorBrush(Color.FromArgb(255, 28, 92, 165))),
+                    Button("Reset layout", () => setPersisted(null)).AutomationName("Reset layout"))
+                    .Margin(14, 12)))
+            .Width(232)
+            .Background(new SolidColorBrush(Color.FromArgb(255, 214, 231, 249)));
+
+        return Grid(
+            new[] { GridSize.Star(), GridSize.Auto },
+            new[] { GridSize.Star() },
+            flow.Grid(column: 0),
+            rightPanel.Grid(column: 1));
     }
+
+    private static ReactorFlowColorMode ColorModeFor(int index) => index switch
+    {
+        1 => ReactorFlowColorMode.Light,
+        2 => ReactorFlowColorMode.Dark,
+        _ => ReactorFlowColorMode.System,
+    };
+
+    private static ReactorFlowCorner CornerFor(int index) => index switch
+    {
+        1 => ReactorFlowCorner.TopLeft,
+        2 => ReactorFlowCorner.TopRight,
+        3 => ReactorFlowCorner.BottomLeft,
+        _ => ReactorFlowCorner.BottomRight,
+    };
+
+    private static Element LabeledCombo(string label, string[] items, int index, Action<int> onChange)
+        => VStack(2,
+            TextBlock(label)
+                .FontSize(10)
+                .Foreground(new SolidColorBrush(Color.FromArgb(255, 60, 78, 100))),
+            ComboBox(items, index, onChange).Width(200));
+
+    // Small subheading that separates the right-panel props into logical groups.
+    private static Element GroupHeader(string label)
+        => TextBlock(label.ToUpperInvariant())
+            .FontSize(10)
+            .Bold()
+            .Foreground(new SolidColorBrush(Color.FromArgb(255, 96, 112, 138)));
+
+    private static Element PropCheck(string label, bool value, Action<bool> onChange)
+        => CheckBox((bool?)value, onChange, label)
+            .Foreground(new SolidColorBrush(Color.FromArgb(255, 30, 40, 55)));
 
     // Tints each mini-map node rect by node type so the overview reads like the board itself.
     private static Color MiniMapTint(ReactorFlowNode node) => node.Type switch

@@ -25,7 +25,7 @@ namespace Reactor.Community.ReactorFlow;
 /// </summary>
 public sealed class ReactorFlow : Component<ReactorFlowProps>
 {
-    private sealed record FlowBox(ReactorFlowNode Node, double X, double Y);
+    internal sealed record FlowBox(ReactorFlowNode Node, double X, double Y);
 
     private sealed record PendingConnection(double Sx, double Sy, ReactorFlowPosition SourceSide, double Cx, double Cy);
 
@@ -33,7 +33,7 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
 
     private sealed record MarqueeRect(double X0, double Y0, double X1, double Y1);
 
-    private sealed record AlignGuide(bool Vertical, double Pos, double Start, double End);
+    internal sealed record AlignGuide(bool Vertical, double Pos, double Start, double End);
 
     private sealed record ReconnectStart(
         string EdgeId,
@@ -504,7 +504,12 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
             CanvasElement canvas = Canvas(nodeChildren.ToArray())
                 .Width(node.Width)
                 .Height(node.Height)
-                .Canvas(box.X, box.Y);
+                .Canvas(box.X, box.Y)
+                // Elevate selected/dragged nodes with Canvas.ZIndex rather than reordering the child
+                // list. Reordering a Canvas child re-parents its control (PanelChildCollection.Move is
+                // RemoveAt + Insert), which drops any in-flight pointer capture and breaks node drag the
+                // instant selection changes on the grab press. ZIndex restacks without re-parenting.
+                .Set(c => Microsoft.UI.Xaml.Controls.Canvas.SetZIndex(c, (selected || dragging) ? 1 : 0));
 
             bool nodeSelectable = options.NodesSelectable && node.Selectable;
             bool nodeDraggable = options.NodesDraggable && node.Draggable;
@@ -696,7 +701,7 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
             return (nx, ny, guideList);
         }
 
-        foreach (FlowBox box in OrderedBoxes(boxes.Values, selectedNodeIds, nodeById))
+        foreach (FlowBox box in OrderedBoxes(boxes.Values, nodeById))
         {
             worldChildren.Add(BuildNode(box));
         }
@@ -1441,7 +1446,7 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
         return best;
     }
 
-    private static ReactorFlowViewport ZoomAround(
+    internal static ReactorFlowViewport ZoomAround(
         ReactorFlowViewport viewport,
         double factor,
         double px,
@@ -1489,7 +1494,6 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
 
     private static IEnumerable<FlowBox> OrderedBoxes(
         IEnumerable<FlowBox> boxes,
-        IReadOnlySet<string> selectedIds,
         IReadOnlyDictionary<string, ReactorFlowNode> nodeById)
     {
         int Depth(ReactorFlowNode n)
@@ -1506,10 +1510,12 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
             return d;
         }
 
-        // Parents render before their children; a selected node renders above its same-depth peers.
-        return boxes
-            .OrderBy(b => Depth(b.Node))
-            .ThenBy(b => selectedIds.Contains(b.Node.Id) ? 1 : 0);
+        // Parents render before their children. Selected/dragged elevation is applied with
+        // Canvas.ZIndex in BuildNode, NOT by reordering the child list: reordering a Canvas child
+        // re-parents its control (RemoveAt + Insert) and would drop an in-flight pointer capture,
+        // breaking node drag the instant selection changes on the grab press. Keeping the list order
+        // stable across renders avoids that re-parent.
+        return boxes.OrderBy(b => Depth(b.Node));
     }
 
     private static IReadOnlySet<string> Toggle(IReadOnlySet<string> set, string id)
@@ -1526,7 +1532,7 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
     private static bool RectsIntersect(Rect a, Rect b) =>
         a.Left < b.Right && b.Left < a.Right && a.Top < b.Bottom && b.Top < a.Bottom;
 
-    private static (double Nx, double Ny, IReadOnlyList<AlignGuide> Guides) AlignSnap(
+    internal static (double Nx, double Ny, IReadOnlyList<AlignGuide> Guides) AlignSnap(
         ReactorFlowNode node,
         double relX,
         double relY,

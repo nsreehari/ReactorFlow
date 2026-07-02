@@ -101,11 +101,14 @@ internal static class MiniMapProjection
     internal readonly record struct Frame(double MinX, double MinY, double Scale, double OffX, double OffY, double FrameW, double FrameH);
 
     /// <summary>
-    /// Computes the mini-map frame from the live nodes, preserving React Flow's default look: the
-    /// bounds are seeded with a (0,0)-(400,300) window and unioned with every visible node, never
-    /// with the viewport, so an empty graph still yields a stable frame.
+    /// Computes the mini-map frame from the live nodes and the current viewport. Mirrors React
+    /// Flow's <c>MiniMap</c>, whose viewBox is <c>getBoundsOfRects(nodesBounds, viewBB)</c> — the
+    /// node bounding box unioned with the viewport's world rect. Unioning the viewport is what keeps
+    /// the viewport indicator inside the frame (as you pan/zoom away from the nodes the map zooms out
+    /// to keep both in view). The bounds are still seeded with a (0,0)-(400,300) window so an empty
+    /// graph yields a stable frame.
     /// </summary>
-    internal static Frame Compute(IReadOnlyList<ReactorFlowNode> nodes, double width)
+    internal static Frame Compute(IReadOnlyList<ReactorFlowNode> nodes, double width, (double X, double Y, double W, double H)? viewport = null)
     {
         double minX = 0, minY = 0, maxX = 400, maxY = 300;
         foreach (ReactorFlowNode n in nodes)
@@ -119,6 +122,14 @@ internal static class MiniMapProjection
             minY = Math.Min(minY, n.Y);
             maxX = Math.Max(maxX, n.X + n.Width);
             maxY = Math.Max(maxY, n.Y + n.Height);
+        }
+
+        if (viewport is { } v)
+        {
+            minX = Math.Min(minX, v.X);
+            minY = Math.Min(minY, v.Y);
+            maxX = Math.Max(maxX, v.X + v.W);
+            maxY = Math.Max(maxY, v.Y + v.H);
         }
 
         double contentW = Math.Max(1, maxX - minX);
@@ -178,19 +189,32 @@ internal sealed class ReactorFlowMiniMap : Component<ReactorFlowMiniMapOptions>
         var dragRef = UseRef<(string Id, double StartWorldX, double StartWorldY, double StartMiniX, double StartMiniY, double Scale)?>(null);
 
         ReactorFlowTheme theme = ctx.Theme;
-        MiniMapProjection.Frame frame = MiniMapProjection.Compute(ctx.Nodes, Props.Width);
+        Size pane = ctx.PaneSize;
+        ReactorFlowViewport vp = ctx.Viewport;
+        (double X, double Y, double W, double H)? viewRect =
+            pane.Width > 0 && pane.Height > 0 && vp.Zoom > 0
+                ? (-vp.X / vp.Zoom, -vp.Y / vp.Zoom, pane.Width / vp.Zoom, pane.Height / vp.Zoom)
+                : null;
+        MiniMapProjection.Frame frame = MiniMapProjection.Compute(ctx.Nodes, Props.Width, viewRect);
         double frameW = frame.FrameW;
         double frameH = frame.FrameH;
         double scale = frame.Scale;
 
+        var surface = Rectangle()
+            .Width(frameW)
+            .Height(frameH)
+            .Fill(new SolidColorBrush(Color.FromArgb(230, theme.Surface.R, theme.Surface.G, theme.Surface.B)))
+            .WithBorder(new SolidColorBrush(theme.SurfaceStroke), 1)
+            .CornerRadius(10);
+
         var children = new List<Element>
         {
-            NonInteractive(Rectangle()
-                .Width(frameW)
-                .Height(frameH)
-                .Fill(new SolidColorBrush(Color.FromArgb(230, theme.Surface.R, theme.Surface.G, theme.Surface.B)))
-                .WithBorder(new SolidColorBrush(theme.SurfaceStroke), 1)
-                .CornerRadius(10)),
+            // A WinUI Canvas/panel does not hit-test its empty regions, so when the map is pannable
+            // the base surface must stay hit-testable to act as the pan-grab target: presses on empty
+            // minimap area (and presses that fall through the non-interactive viewport indicator)
+            // bubble up to the Canvas pan handlers. When not pannable, keep it click-through so the
+            // overview never steals pointer input from the graph beneath it.
+            Props.Pannable ? surface : NonInteractive(surface),
         };
 
         foreach (ReactorFlowNode n in ctx.Nodes)
@@ -268,15 +292,13 @@ internal sealed class ReactorFlowMiniMap : Component<ReactorFlowMiniMapOptions>
             children.Add(rect);
         }
 
-        Size pane = ctx.PaneSize;
-        ReactorFlowViewport vp = ctx.Viewport;
-        if (pane.Width > 0 && pane.Height > 0 && vp.Zoom > 0)
+        if (viewRect is { } view)
         {
-            double viewWorldX = -vp.X / vp.Zoom;
-            double viewWorldY = -vp.Y / vp.Zoom;
+            double viewWorldX = view.X;
+            double viewWorldY = view.Y;
             (double vx, double vy) = MiniMapProjection.WorldToMini(frame, viewWorldX, viewWorldY);
-            double vw = (pane.Width / vp.Zoom) * scale;
-            double vh = (pane.Height / vp.Zoom) * scale;
+            double vw = view.W * scale;
+            double vh = view.H * scale;
 
             if (Props.MaskColor is Color mask)
             {
