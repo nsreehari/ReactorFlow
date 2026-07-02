@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
+using Windows.System;
 using Windows.UI;
 using static Microsoft.UI.Reactor.Factories;
 
@@ -41,6 +42,7 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
             UseState<IReadOnlyDictionary<string, (double X, double Y)>>(
                 new Dictionary<string, (double X, double Y)>());
         (string? selectedNodeId, Action<string?> setSelectedNodeId) = UseState<string?>(null);
+        (string? selectedEdgeId, Action<string?> setSelectedEdgeId) = UseState<string?>(null);
         (string? dragNodeId, Action<string?> setDragNodeId) = UseState<string?>(null);
         (Size paneSize, Action<Size> setPaneSize) = UseState(new Size(0, 0));
         (PendingConnection? pending, Action<PendingConnection?> setPending) = UseState<PendingConnection?>(null);
@@ -52,6 +54,8 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
         var dragStartPointerRef = UseRef(new Point(0, 0));
         var dragStartNodeRef = UseRef(new Point(0, 0));
         var connectingRef = UseRef<ConnectStart?>(null);
+        var paneRef = UseRef<UIElement?>(null);
+        var fitDoneRef = UseRef(false);
 
         ReactorFlowViewport viewport = Props.Viewport ?? internalViewport;
         float zoom = (float)viewport.Zoom;
@@ -88,6 +92,50 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
         void DoFitView()
         {
             CommitViewport(FitCore(boxes.Values, paneSize, 40, options.MinZoom, options.MaxZoom));
+        }
+
+        UseEffect(
+            () =>
+            {
+                if (options.FitViewOnInit && !fitDoneRef.Current
+                    && paneSize.Width > 0 && paneSize.Height > 0 && Props.Nodes.Count > 0)
+                {
+                    fitDoneRef.Current = true;
+                    DoFitView();
+                }
+
+                return () => { };
+            },
+            options.FitViewOnInit,
+            paneSize.Width,
+            paneSize.Height);
+
+        void DeleteSelection()
+        {
+            if (!options.ElementsDeletable)
+            {
+                return;
+            }
+
+            if (selectedNodeId is string nid)
+            {
+                Props.OnNodesChange?.Invoke(new ReactorFlowNodeChange[] { new ReactorFlowNodeRemoveChange(nid) });
+                ReactorFlowEdgeChange[] connected = GetConnectedEdges(nid, Props.Edges)
+                    .Select(e => (ReactorFlowEdgeChange)new ReactorFlowEdgeRemoveChange(e.Id))
+                    .ToArray();
+                if (connected.Length > 0)
+                {
+                    Props.OnEdgesChange?.Invoke(connected);
+                }
+
+                setSelectedNodeId(null);
+                setLocalPositions(Without(localPositions, nid));
+            }
+            else if (selectedEdgeId is string eid)
+            {
+                Props.OnEdgesChange?.Invoke(new ReactorFlowEdgeChange[] { new ReactorFlowEdgeRemoveChange(eid) });
+                setSelectedEdgeId(null);
+            }
         }
 
         var ctxValue = new ReactorFlowContextValue(
@@ -127,6 +175,22 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
             (double tx, double ty, ReactorFlowPosition tSide) = AnchorPoint(targetBox, edge.TargetPort, isSource: false);
             Color color = edge.Color ?? Color.FromArgb(255, theme.Subtle.R, theme.Subtle.G, theme.Subtle.B);
 
+            bool edgeSelected = selectedEdgeId == edge.Id;
+            bool edgeInteractive = (options.EdgesSelectable && edge.Selectable) || Props.OnEdgeClick is not null;
+            Action? onEdgePressed = edgeInteractive
+                ? () =>
+                {
+                    if (options.EdgesSelectable && edge.Selectable)
+                    {
+                        setSelectedEdgeId(edge.Id);
+                        setSelectedNodeId(null);
+                    }
+
+                    paneRef.Current?.Focus(FocusState.Programmatic);
+                    Props.OnEdgeClick?.Invoke(edge.Id);
+                }
+                : null;
+
             worldChildren.Add(Component<ReactorFlowEdgeView, ReactorFlowEdgeViewProps>(new ReactorFlowEdgeViewProps(
                 Sx: sx,
                 Sy: sy,
@@ -143,7 +207,10 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
                 Label: options.ShowEdgeLabels ? edge.Label : null,
                 Text: theme.Text,
                 Surface: theme.Surface,
-                SurfaceStroke: theme.SurfaceStroke))
+                SurfaceStroke: theme.SurfaceStroke,
+                Selected: edgeSelected,
+                SelectedColor: theme.Accent,
+                OnPressed: onEdgePressed))
                 .WithKey($"rf-edge-{edge.Id}"));
         }
 
@@ -220,7 +287,9 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
                 .Height(node.Height)
                 .Canvas(box.X, box.Y);
 
-            if (!node.Selectable && !node.Draggable)
+            bool nodeSelectable = options.NodesSelectable && node.Selectable;
+            bool nodeDraggable = options.NodesDraggable && node.Draggable;
+            if (!nodeSelectable && !nodeDraggable)
             {
                 return canvas.WithKey($"rf-node-{node.Id}");
             }
@@ -228,14 +297,16 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
             return canvas
                 .OnPointerPressed((sender, args) =>
                 {
-                    if (node.Selectable)
+                    if (nodeSelectable)
                     {
                         setSelectedNodeId(node.Id);
+                        setSelectedEdgeId(null);
                     }
 
+                    paneRef.Current?.Focus(FocusState.Programmatic);
                     Props.OnNodeClick?.Invoke(node.Id);
 
-                    if (node.Draggable)
+                    if (nodeDraggable)
                     {
                         dragNodeIdRef.Current = node.Id;
                         setDragNodeId(node.Id);
@@ -339,9 +410,23 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
 
         return Grid(new[] { GridSize.Star() }, new[] { GridSize.Star() }, layers.ToArray())
             .Background(new SolidColorBrush(theme.Canvas))
+            .Set(g => paneRef.Current = g)
+            .IsTabStop(true)
             .OnSizeChanged((sender, args) => setPaneSize(args.NewSize))
+            .OnKeyDown((sender, args) =>
+            {
+                if (args.Key is VirtualKey.Delete or VirtualKey.Back)
+                {
+                    DeleteSelection();
+                    args.Handled = true;
+                }
+            })
             .OnPointerPressed((sender, args) =>
             {
+                setSelectedNodeId(null);
+                setSelectedEdgeId(null);
+                (sender as UIElement)?.Focus(FocusState.Programmatic);
+
                 if (!options.PanOnDrag)
                 {
                     return;
@@ -350,7 +435,6 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
                 panningRef.Current = true;
                 panStartPointerRef.Current = args.GetCurrentPoint(null).Position;
                 panStartViewportRef.Current = viewport;
-                setSelectedNodeId(null);
                 (sender as UIElement)?.CapturePointer(args.Pointer);
             })
             .OnPointerMoved((sender, args) =>
@@ -385,7 +469,11 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
                     (string NodeId, string PortId)? hit = NearestPort(boxes.Values, cx, cy, cs.NodeId, options.ConnectThreshold);
                     if (hit is (string tn, string tp))
                     {
-                        Props.OnConnect?.Invoke(new ReactorFlowConnection(cs.NodeId, cs.PortId, tn, tp));
+                        var conn = new ReactorFlowConnection(cs.NodeId, cs.PortId, tn, tp);
+                        if (Props.IsValidConnection is null || Props.IsValidConnection(conn))
+                        {
+                            Props.OnConnect?.Invoke(conn);
+                        }
                     }
 
                     connectingRef.Current = null;
@@ -510,6 +598,15 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
 
         return removed.Count == 0 ? edges : edges.Where(e => !removed.Contains(e.Id)).ToList();
     }
+
+    /// <summary>
+    /// Returns every edge attached to the node <paramref name="nodeId"/> as source or target —
+    /// React Flow's <c>getConnectedEdges</c>. Useful when removing a node to also remove its edges.
+    /// </summary>
+    public static IReadOnlyList<ReactorFlowEdge> GetConnectedEdges(
+        string nodeId,
+        IReadOnlyList<ReactorFlowEdge> edges)
+        => edges.Where(e => e.Source == nodeId || e.Target == nodeId).ToList();
 
     // ── Internals ───────────────────────────────────────────────────────────
 

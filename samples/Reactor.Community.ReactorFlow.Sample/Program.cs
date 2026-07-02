@@ -39,7 +39,9 @@ internal sealed class SampleApp : Component
             Edges: edges,
             NodeTypes: nodeTypes,
             OnNodesChange: changes => setNodes(ReactorFlow.ApplyNodeChanges(changes, nodes)),
+            OnEdgesChange: changes => setEdges(ReactorFlow.ApplyEdgeChanges(changes, edges)),
             OnConnect: connection => setEdges(AddEdge(edges, connection)),
+            IsValidConnection: connection => connection.Source != connection.Target,
             Background: ReactorFlow.Background(ReactorFlowBackgroundVariant.Dots, gap: 26),
             Overlays: new[]
             {
@@ -68,7 +70,7 @@ internal sealed class SampleApp : Component
                 TextBlock("Reactor.Community.ReactorFlow")
                     .FontSize(15)
                     .Foreground(new SolidColorBrush(Colors.White)),
-                TextBlock("Drag nodes • scroll to zoom • drag a port to connect")
+                TextBlock("Drag nodes • scroll to zoom • drag a port to connect • click a node/edge then Delete")
                     .FontSize(11)
                     .Foreground(new SolidColorBrush(Color.FromArgb(210, 255, 255, 255))))
                 .Margin(14, 10))

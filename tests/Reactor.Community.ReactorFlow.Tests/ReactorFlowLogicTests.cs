@@ -113,6 +113,47 @@ public class ApplyEdgeChangesTests
     }
 }
 
+public class GetConnectedEdgesTests
+{
+    private static IReadOnlyList<ReactorFlowEdge> Edges() => new List<ReactorFlowEdge>
+    {
+        new("e1", "a", "b"),
+        new("e2", "b", "c"),
+        new("e3", "c", "a"),
+        new("e4", "c", "d"),
+    };
+
+    [Fact]
+    public void ReturnsEdgesWhereNodeIsSourceOrTarget()
+    {
+        var result = ReactorFlow.GetConnectedEdges("a", Edges());
+
+        Assert.Equal(new[] { "e1", "e3" }, result.Select(e => e.Id).OrderBy(id => id));
+    }
+
+    [Fact]
+    public void UnconnectedNode_ReturnsEmpty()
+    {
+        var result = ReactorFlow.GetConnectedEdges("zzz", Edges());
+
+        Assert.Empty(result);
+    }
+
+    [Fact]
+    public void RemovingNode_CascadesToConnectedEdges()
+    {
+        var edges = Edges();
+
+        // Simulate the surface's delete cascade: drop the node's edges via ApplyEdgeChanges.
+        var removals = ReactorFlow.GetConnectedEdges("c", edges)
+            .Select(e => new ReactorFlowEdgeRemoveChange(e.Id))
+            .ToArray();
+        var remaining = ReactorFlow.ApplyEdgeChanges(removals, edges);
+
+        Assert.Equal(new[] { "e1" }, remaining.Select(e => e.Id));
+    }
+}
+
 public class FitViewTests
 {
     [Fact]

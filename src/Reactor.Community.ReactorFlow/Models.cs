@@ -270,7 +270,12 @@ public sealed record ReactorFlowOptions(
     double PortHandleSize = 10,
     double NodeCornerRadius = 12,
     double ZoomStep = 1.15,
-    double ConnectThreshold = 24);
+    double ConnectThreshold = 24,
+    bool NodesDraggable = true,
+    bool NodesSelectable = true,
+    bool EdgesSelectable = true,
+    bool ElementsDeletable = true,
+    bool FitViewOnInit = false);
 
 /// <summary>
 /// Props for <see cref="ReactorFlow"/>. Follows React Flow's public vocabulary: data-only
@@ -292,7 +297,9 @@ public sealed record ReactorFlowProps(
     Action<IReadOnlyList<ReactorFlowNodeChange>>? OnNodesChange = null,
     Action<IReadOnlyList<ReactorFlowEdgeChange>>? OnEdgesChange = null,
     Action<string>? OnNodeClick = null,
+    Action<string>? OnEdgeClick = null,
     Action<ReactorFlowConnection>? OnConnect = null,
+    Func<ReactorFlowConnection, bool>? IsValidConnection = null,
     Element? Background = null,
     IReadOnlyList<Element>? Overlays = null,
     ReactorFlowOptions? Options = null);

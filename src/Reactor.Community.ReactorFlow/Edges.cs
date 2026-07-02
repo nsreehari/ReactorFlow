@@ -25,7 +25,10 @@ internal sealed record ReactorFlowEdgeViewProps(
     string? Label,
     Color Text,
     Color Surface,
-    Color SurfaceStroke);
+    Color SurfaceStroke,
+    bool Selected = false,
+    Color SelectedColor = default,
+    Action? OnPressed = null);
 
 /// <summary>
 /// Draws a single edge as native vector geometry (React Flow's edge-path model): a bezier, step,
@@ -60,11 +63,34 @@ internal sealed class ReactorFlowEdgeView : Component<ReactorFlowEdgeViewProps>
         ReactorFlowEdgeGeometry.Built built = ReactorFlowEdgeGeometry.Build(
             Props.Kind, start, Props.SourceSide, end, Props.TargetSide, Props.CornerRadius);
 
-        var brush = new SolidColorBrush(Props.Color);
+        Color strokeColor = Props.Selected ? Props.SelectedColor : Props.Color;
+        double strokeWidth = Props.Selected ? Props.Width + 1 : Props.Width;
+        var brush = new SolidColorBrush(strokeColor);
+
+        var children = new List<Element>();
+
+        // A transparent, wider hit path makes the thin edge easy to click (React Flow's
+        // interaction path). It needs its own geometry — a geometry attaches to one path only.
+        if (Props.OnPressed is not null)
+        {
+            ReactorFlowEdgeGeometry.Built hit = ReactorFlowEdgeGeometry.Build(
+                Props.Kind, start, Props.SourceSide, end, Props.TargetSide, Props.CornerRadius);
+            children.Add(Path2D()
+                .Set(p => p.Data = hit.Geometry)
+                .Stroke(new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)))
+                .StrokeThickness(Math.Max(12, Props.Width + 12))
+                .StrokeLineJoin(PenLineJoin.Round)
+                .OnPointerPressed((_, args) =>
+                {
+                    Props.OnPressed();
+                    args.Handled = true;
+                }));
+        }
+
         var path = Path2D()
             .Set(p => p.Data = built.Geometry)
             .Stroke(brush)
-            .StrokeThickness(Props.Width)
+            .StrokeThickness(strokeWidth)
             .StrokeLineJoin(PenLineJoin.Round);
 
         if (Props.Animated)
@@ -72,11 +98,11 @@ internal sealed class ReactorFlowEdgeView : Component<ReactorFlowEdgeViewProps>
             path = path.StrokeDashArray(4, 3).StrokeDashOffset(dashPhase);
         }
 
-        var children = new List<Element> { path };
+        children.Add(path);
 
         if (Props.Arrow)
         {
-            children.Add(BuildArrow(built.Tip, built.EndDir, Props.Color, Props.Width));
+            children.Add(BuildArrow(built.Tip, built.EndDir, strokeColor, Props.Width));
         }
 
         if (!string.IsNullOrEmpty(Props.Label))
