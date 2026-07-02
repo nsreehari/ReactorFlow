@@ -11,5 +11,8 @@
     <Project Path="tests/Reactor.Community.ReactorFlow.Tests/Reactor.Community.ReactorFlow.Tests.csproj">
       <Platform Project="x64" />
     </Project>
+    <Project Path="tests/Reactor.Community.ReactorFlow.UiTests/Reactor.Community.ReactorFlow.UiTests.csproj">
+      <Platform Project="x64" />
+    </Project>
   </Folder>
 </Solution>
