@@ -175,6 +175,25 @@ internal sealed class FlowTestHarness
     public TextBlock? FindText(string text)
         => FindFirst<TextBlock>(tb => string.Equals(tb.Text, text, StringComparison.Ordinal));
 
+    // The rendered node-body Border for the node whose default label is <nodeText>. Its local
+    // origin coincides with the node's world origin (the renderer output fills the node canvas at
+    // 0,0), so it is the precise reference frame for world-coordinate injection — robust to any
+    // pane/window offset that a raw window.Content-relative locator would miss.
+    public Border? FindNodeBorder(string nodeText)
+    {
+        DependencyObject? cur = FindText(nodeText);
+        while (cur is not null)
+        {
+            cur = VisualTreeHelper.GetParent(cur);
+            if (cur is Border border)
+            {
+                return border;
+            }
+        }
+
+        return null;
+    }
+
     // -- Interaction driver ----------------------------------------------------
     // Invokes the first control whose UIA name matches, via the Invoke pattern.
     // This is the deterministic, coordinate-free way to drive a Reactor Button
@@ -236,6 +255,19 @@ internal sealed class FlowTestHarness
         return pt;
     }
 
+    // Physical-screen-pixel point at an element-LOCAL (DIP) coordinate. For the surface
+    // pane at an identity viewport (0,0,1) a world point (wx, wy) maps to pane-local
+    // (wx, wy), so this doubles as a world-point locator when the fixture starts unpanned.
+    public InputInjector.POINT ScreenPointLocal(UIElement element, double localX, double localY)
+    {
+        GeneralTransform transform = element.TransformToVisual(_window.Content);
+        Point inClient = transform.TransformPoint(new Point(localX, localY));
+        double scale = element.XamlRoot?.RasterizationScale ?? 1.0;
+        var pt = new InputInjector.POINT { X = (int)Math.Round(inClient.X * scale), Y = (int)Math.Round(inClient.Y * scale) };
+        InputInjector.ClientToScreen(Hwnd, ref pt);
+        return pt;
+    }
+
     public async Task ClickElementAsync(UIElement element, double fracX = 0.5, double fracY = 0.5)
     {
         InputInjector.POINT p = ScreenPoint(element, fracX, fracY);
@@ -244,6 +276,114 @@ internal sealed class FlowTestHarness
         {
             InputInjector.Foreground(hwnd);
             InputInjector.Click(p.X, p.Y);
+        });
+        await WaitForIdleAsync();
+    }
+
+    // Left-click at an element-local (DIP) point — used to hit an edge midpoint or a
+    // world anchor by coordinate rather than by element center.
+    public async Task ClickAtLocalAsync(UIElement element, double localX, double localY)
+    {
+        InputInjector.POINT p = ScreenPointLocal(element, localX, localY);
+        IntPtr hwnd = Hwnd;
+        await Task.Run(() =>
+        {
+            InputInjector.Foreground(hwnd);
+            InputInjector.Click(p.X, p.Y);
+        });
+        await WaitForIdleAsync();
+    }
+
+    // Retries a click at an element-local point until <condition> holds (or attempts run out).
+    // Absorbs the occasional first-pointer-input-after-mount loss (window activation) and
+    // transient misses on small/thin targets without making the fixture flaky.
+    public async Task<bool> ClickAtLocalUntilAsync(UIElement element, double localX, double localY, Func<bool> condition, int attempts = 4)
+    {
+        for (int i = 0; i < attempts && !condition(); i++)
+        {
+            await ClickAtLocalAsync(element, localX, localY);
+            if (await WaitFor(condition, 6))
+            {
+                return true;
+            }
+        }
+
+        return condition();
+    }
+
+    // Retries an element-relative click until <condition> holds (or attempts run out).
+    public async Task<bool> ClickElementUntilAsync(UIElement element, Func<bool> condition, double fracX = 0.5, double fracY = 0.5, int attempts = 4)
+    {
+        for (int i = 0; i < attempts && !condition(); i++)
+        {
+            await ClickElementAsync(element, fracX, fracY);
+            if (await WaitFor(condition, 6))
+            {
+                return true;
+            }
+        }
+
+        return condition();
+    }
+
+    // Retries a local-coordinate drag until <condition> holds (or attempts run out).
+    public async Task<bool> DragBetweenLocalUntilAsync(UIElement element, double fromX, double fromY, double toX, double toY, Func<bool> condition, int attempts = 4)
+    {
+        for (int i = 0; i < attempts && !condition(); i++)
+        {
+            await DragBetweenLocalAsync(element, fromX, fromY, toX, toY);
+            if (await WaitFor(condition, 6))
+            {
+                return true;
+            }
+        }
+
+        return condition();
+    }
+
+    // Shift-held left-click at an element's (fracX, fracY) — drives additive multi-select.
+    public async Task ShiftClickElementAsync(UIElement element, double fracX = 0.5, double fracY = 0.5)
+    {
+        InputInjector.POINT p = ScreenPoint(element, fracX, fracY);
+        IntPtr hwnd = Hwnd;
+        await Task.Run(() =>
+        {
+            InputInjector.Foreground(hwnd);
+            InputInjector.ClickWithModifier(p.X, p.Y, InputInjector.VK_SHIFT);
+        });
+        await WaitForIdleAsync();
+    }
+
+    // Press the Delete key (foreground first) — drives keyboard-triggered deletion of the selection.
+    public async Task PressDeleteAsync()
+    {
+        IntPtr hwnd = Hwnd;
+        await Task.Run(() =>
+        {
+            InputInjector.Foreground(hwnd);
+            InputInjector.KeyPress(InputInjector.VK_DELETE);
+        });
+        await WaitForIdleAsync();
+    }
+
+    // Left-button drag between two element-local (DIP) points, with intermediate steps so
+    // WinUI crosses its drag-detection threshold. Used for port->port connect and edge reconnect.
+    public async Task DragBetweenLocalAsync(UIElement element, double fromX, double fromY, double toX, double toY)
+    {
+        InputInjector.POINT s = ScreenPointLocal(element, fromX, fromY);
+        InputInjector.POINT e = ScreenPointLocal(element, toX, toY);
+        var path = new List<(int X, int Y)>
+        {
+            (s.X, s.Y),
+            (s.X + ((e.X - s.X) / 3), s.Y + ((e.Y - s.Y) / 3)),
+            (s.X + (2 * (e.X - s.X) / 3), s.Y + (2 * (e.Y - s.Y) / 3)),
+            (e.X, e.Y),
+        };
+        IntPtr hwnd = Hwnd;
+        await Task.Run(() =>
+        {
+            InputInjector.Foreground(hwnd);
+            InputInjector.Drag(path);
         });
         await WaitForIdleAsync();
     }

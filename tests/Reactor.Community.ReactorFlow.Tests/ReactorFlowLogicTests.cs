@@ -217,6 +217,58 @@ public class FitViewTests
     }
 }
 
+/// <summary>
+/// FocusNode (the ambient context command backed by the surface) frames exactly one node
+/// using the shared fit-view math: <c>FitView(new[] { targetBox }, paneSize, 40, minZoom, maxZoom)</c>
+/// over the already-resolved effective node box. These tests pin that single-node framing contract.
+/// </summary>
+public class FocusNodeFramingTests
+{
+    [Fact]
+    public void FocusSingleNode_CentersThatNode()
+    {
+        var target = new ReactorFlowNode("b", 600, 400, 160, 60);
+        var pane = new Size(800, 600);
+        var vp = ReactorFlow.FitView(new[] { target }, pane, padding: 40);
+
+        double centerX = target.X + (target.Width / 2);
+        double centerY = target.Y + (target.Height / 2);
+        double screenX = (centerX * vp.Zoom) + vp.X;
+        double screenY = (centerY * vp.Zoom) + vp.Y;
+
+        Assert.Equal(pane.Width / 2, screenX, precision: 6);
+        Assert.Equal(pane.Height / 2, screenY, precision: 6);
+    }
+
+    [Fact]
+    public void FocusSingleNode_IgnoresOtherNodes()
+    {
+        var a = new ReactorFlowNode("a", 0, 0, 100, 60);
+        var b = new ReactorFlowNode("b", 900, 700, 160, 60);
+        var pane = new Size(800, 600);
+
+        var focusB = ReactorFlow.FitView(new[] { b }, pane, padding: 40);
+        var fitBoth = ReactorFlow.FitView(new[] { a, b }, pane, padding: 40);
+
+        double bx = b.X + (b.Width / 2);
+        double focusScreenX = (bx * focusB.Zoom) + focusB.X;
+        double bothScreenX = (bx * fitBoth.Zoom) + fitBoth.X;
+
+        // Framing only b puts b at the pane center; fitting both does not (a pulls the framing off b).
+        Assert.Equal(pane.Width / 2, focusScreenX, precision: 6);
+        Assert.NotEqual(pane.Width / 2, bothScreenX, precision: 3);
+    }
+
+    [Fact]
+    public void FocusSingleNode_ClampsToMaxZoom()
+    {
+        var target = new ReactorFlowNode("b", 600, 400, 160, 60);
+        var vp = ReactorFlow.FitView(new[] { target }, new Size(800, 600), padding: 40, minZoom: 0.3, maxZoom: 2.0);
+
+        Assert.Equal(2.0, vp.Zoom, precision: 6);
+    }
+}
+
 public class SnapTests
 {
     [Theory]

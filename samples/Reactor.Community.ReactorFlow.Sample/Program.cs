@@ -71,6 +71,7 @@ internal sealed class EditorBoard : Component
             ["output"] = ctx => NodeCard(ctx, Rose),
             ["group"] = ctx => GroupCard(ctx),
             ["resizable"] = ctx => ResizableCard(ctx),
+            ["notes"] = ctx => NotesCard(ctx),
         };
 
         // A custom edge type: the standard path (BaseEdge) plus a delete button placed with
@@ -294,6 +295,31 @@ internal sealed class EditorBoard : Component
             .Background(new SolidColorBrush(accent))
             .CornerRadius(12);
 
+    // A tall node whose content is taller than its seeded height — ReactorFlow measures the
+    // rendered content and grows the node to fit (content-driven auto-height).
+    private static Element NotesCard(ReactorFlowNodeContext ctx)
+        => Border(
+            VStack(6,
+                TextBlock(ctx.Data?.ToString() ?? "Notes")
+                    .FontSize(14)
+                    .Bold()
+                    .Foreground(new SolidColorBrush(Colors.White)),
+                TextBlock("This node seeds a small height, but its content is tall.")
+                    .FontSize(11)
+                    .Foreground(new SolidColorBrush(Color.FromArgb(220, 255, 255, 255))),
+                TextBlock("ReactorFlow measures the rendered content and grows the node")
+                    .FontSize(11)
+                    .Foreground(new SolidColorBrush(Color.FromArgb(220, 255, 255, 255))),
+                TextBlock("to fit — no manual resize needed.")
+                    .FontSize(11)
+                    .Foreground(new SolidColorBrush(Color.FromArgb(220, 255, 255, 255))),
+                TextBlock(ctx.Selected ? "selected" : "drag me")
+                    .FontSize(11)
+                    .Foreground(new SolidColorBrush(Color.FromArgb(200, 255, 255, 255))))
+                .Margin(14, 12))
+            .Background(new SolidColorBrush(Color.FromArgb(255, 123, 97, 178)))
+            .CornerRadius(12);
+
     // A sub-flow container: child nodes carry ParentId and move with it.
     private static Element GroupCard(ReactorFlowNodeContext ctx)
         => Border(
@@ -379,6 +405,10 @@ internal sealed class EditorBoard : Component
 
         // A resizable node composing NodeToolbar + NodeResizer.
         new("resizable", 700, 470, 200, 110, Type: "resizable", Data: "Resize me",
+            Ports: new[] { Port("in", ReactorFlowPosition.Left) }),
+
+        // A tall node seeded short — ReactorFlow auto-grows it to fit its content height.
+        new("notes", 940, 130, 240, 60, Type: "notes", Data: "Auto-height notes",
             Ports: new[] { Port("in", ReactorFlowPosition.Left) }),
     };
 

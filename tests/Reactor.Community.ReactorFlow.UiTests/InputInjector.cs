@@ -120,6 +120,49 @@ internal static class InputInjector
         Thread.Sleep(40);
     }
 
+    /// <summary>Press and release a virtual key (e.g. VK_DELETE) — used for keyboard-driven commands.</summary>
+    public static void KeyPress(ushort vk)
+    {
+        KeyDown(vk);
+        Thread.Sleep(30);
+        KeyUp(vk);
+        Thread.Sleep(30);
+    }
+
+    /// <summary>Single left-click at a physical screen point while <paramref name="modifierVk"/> is held (e.g. VK_SHIFT).</summary>
+    public static void ClickWithModifier(int x, int y, ushort modifierVk)
+    {
+        // Hold the modifier down FIRST, then move + press + release, so the modifier key state is
+        // already latched when WinUI reads PointerRoutedEventArgs.KeyModifiers at pointer-pressed.
+        KeyDown(modifierVk);
+        Thread.Sleep(60);
+        MoveTo(x, y);
+        Thread.Sleep(40);
+        MouseLeft(MOUSEEVENTF_LEFTDOWN);
+        Thread.Sleep(60);
+        MouseLeft(MOUSEEVENTF_LEFTUP);
+        Thread.Sleep(60);
+        KeyUp(modifierVk);
+        Thread.Sleep(40);
+    }
+
+    private static void KeyDown(ushort vk) => SendKey(vk, 0);
+
+    private static void KeyUp(ushort vk) => SendKey(vk, KEYEVENTF_KEYUP);
+
+    private static void SendKey(ushort vk, uint flags)
+    {
+        var input = new INPUT
+        {
+            type = INPUT_KEYBOARD,
+            U = new InputUnion
+            {
+                ki = new KEYBDINPUT { wVk = vk, wScan = 0, dwFlags = flags, time = 0, dwExtraInfo = IntPtr.Zero },
+            },
+        };
+        SendInput(1, new[] { input }, Marshal.SizeOf<INPUT>());
+    }
+
     private static void MoveTo(int x, int y)
     {
         int vsLeft = GetSystemMetrics(SM_XVIRTUALSCREEN);
@@ -164,12 +207,20 @@ internal static class InputInjector
 
     // ─── P/Invoke ────────────────────────────────────────────────────────────
     private const int INPUT_MOUSE = 0;
+    private const int INPUT_KEYBOARD = 1;
     private const uint MOUSEEVENTF_MOVE = 0x0001;
     private const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
     private const uint MOUSEEVENTF_LEFTUP = 0x0004;
     private const uint MOUSEEVENTF_WHEEL = 0x0800;
     private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
     private const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
+    private const uint KEYEVENTF_KEYUP = 0x0002;
+
+    /// <summary>Virtual-key code for Delete (VK_DELETE).</summary>
+    public const ushort VK_DELETE = 0x2E;
+
+    /// <summary>Virtual-key code for Shift (VK_SHIFT).</summary>
+    public const ushort VK_SHIFT = 0x10;
 
     private const int SM_XVIRTUALSCREEN = 76;
     private const int SM_YVIRTUALSCREEN = 77;
@@ -197,6 +248,17 @@ internal static class InputInjector
     private struct InputUnion
     {
         [FieldOffset(0)] public MOUSEINPUT mi;
+        [FieldOffset(0)] public KEYBDINPUT ki;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KEYBDINPUT
+    {
+        public ushort wVk;
+        public ushort wScan;
+        public uint dwFlags;
+        public uint time;
+        public IntPtr dwExtraInfo;
     }
 
     [StructLayout(LayoutKind.Sequential)]

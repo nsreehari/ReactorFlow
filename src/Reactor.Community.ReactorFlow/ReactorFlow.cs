@@ -179,6 +179,21 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
             CommitViewport(FitCore(boxes.Values, paneSize, 40, options.MinZoom, options.MaxZoom));
         }
 
+        void DoFocusNode(string nodeId)
+        {
+            if (paneSize.Width <= 0 || paneSize.Height <= 0)
+            {
+                return;
+            }
+
+            if (!boxes.TryGetValue(nodeId, out FlowBox? box))
+            {
+                return;
+            }
+
+            CommitViewport(FitView(new[] { box.Node with { X = box.X, Y = box.Y } }, paneSize, 40, options.MinZoom, options.MaxZoom));
+        }
+
         UseEffect(
             () =>
             {
@@ -247,6 +262,7 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
             effectiveNodes,
             theme,
             CommitViewport,
+            DoFocusNode,
             () => DoZoom(options.ZoomStep),
             () => DoZoom(1 / options.ZoomStep),
             DoFitView,
@@ -498,9 +514,29 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
             bool dragging = dragNodeId == node.Id;
             var ctx = new ReactorFlowNodeContext(node, selected, dragging);
 
+            // Auto-measure: the renderer output is width-clamped but height-free, so it lays out at
+            // its intrinsic (content-driven) height. Treat the seeded height as a MINIMUM — when the
+            // rendered content is taller, report the natural height back through OnNodesChange so the
+            // committed node grows to fit (React Flow's node measurement). Grow-only keeps ports,
+            // anchors and hand-sized nodes stable. The +1px guard makes it converge in one pass.
+            Element content = ResolveRenderer(node.Type)(ctx).Width(node.Width);
+            if (Props.OnNodesChange is not null)
+            {
+                content = content.OnSizeChanged((_, args) =>
+                {
+                    if (args.NewSize.Height > node.Height + 1)
+                    {
+                        Props.OnNodesChange(new ReactorFlowNodeChange[]
+                        {
+                            new ReactorFlowNodeDimensionsChange(node.Id, node.Width, args.NewSize.Height),
+                        });
+                    }
+                });
+            }
+
             var nodeChildren = new List<Element>
             {
-                ResolveRenderer(node.Type)(ctx).Width(node.Width),
+                content,
             };
 
             if (selected)
