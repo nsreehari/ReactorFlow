@@ -60,6 +60,25 @@ public enum ReactorFlowEdgeKind
 }
 
 /// <summary>
+/// Marker drawn at an edge endpoint — React Flow's <c>MarkerType</c>. <see cref="Arrow"/> is an
+/// open V, <see cref="ArrowClosed"/> a filled triangle and <see cref="Dot"/> a filled circle.
+/// </summary>
+public enum ReactorFlowEdgeMarker
+{
+    /// <summary>No marker.</summary>
+    None,
+
+    /// <summary>An open arrow head drawn as two strokes.</summary>
+    Arrow,
+
+    /// <summary>A filled triangular arrow head.</summary>
+    ArrowClosed,
+
+    /// <summary>A filled circle.</summary>
+    Dot,
+}
+
+/// <summary>
 /// The pan/zoom state of the surface, mirroring React Flow's <c>Viewport</c>.
 /// <paramref name="X"/>/<paramref name="Y"/> are the pane translation in screen pixels and
 /// <paramref name="Zoom"/> is the scale factor. The world transform is
@@ -135,7 +154,34 @@ public sealed record ReactorFlowEdge(
     Color? Color = null,
     double StrokeWidth = 2,
     double CornerRadius = 0,
-    object? Data = null);
+    object? Data = null,
+    ReactorFlowEdgeMarker MarkerStart = ReactorFlowEdgeMarker.None,
+    ReactorFlowEdgeMarker MarkerEnd = ReactorFlowEdgeMarker.Arrow,
+    string Type = "default");
+
+/// <summary>
+/// Context handed to a custom edge renderer registered in <see cref="ReactorFlowProps.EdgeTypes"/>
+/// (React Flow's <c>EdgeProps</c> analogue). Carries the edge data plus the already-resolved source
+/// and target anchor points in world coordinates, so a renderer can draw a path (typically via
+/// <see cref="ReactorFlow.BaseEdge"/>) and place labels without re-deriving geometry.
+/// </summary>
+public sealed record ReactorFlowEdgeContext(
+    ReactorFlowEdge Edge,
+    double SourceX,
+    double SourceY,
+    ReactorFlowPosition SourceSide,
+    double TargetX,
+    double TargetY,
+    ReactorFlowPosition TargetSide,
+    bool Selected,
+    ReactorFlowTheme Theme)
+{
+    /// <summary>The edge's id.</summary>
+    public string Id => Edge.Id;
+
+    /// <summary>The midpoint between the source and target anchors, in world coordinates.</summary>
+    public (double X, double Y) Center => ((SourceX + TargetX) / 2, (SourceY + TargetY) / 2);
+}
 
 /// <summary>
 /// A new connection produced by dragging from one port to another, mirroring React Flow's
@@ -287,7 +333,8 @@ public sealed record ReactorFlowOptions(
     double AlignmentThreshold = 6,
     bool OnlyRenderVisibleElements = false,
     double VirtualizationMargin = 200,
-    bool SelectionOnDrag = false);
+    bool SelectionOnDrag = false,
+    bool EdgesReconnectable = true);
 
 /// <summary>
 /// Props for <see cref="ReactorFlow"/>. Follows React Flow's public vocabulary: data-only
@@ -314,4 +361,16 @@ public sealed record ReactorFlowProps(
     Func<ReactorFlowConnection, bool>? IsValidConnection = null,
     Element? Background = null,
     IReadOnlyList<Element>? Overlays = null,
-    ReactorFlowOptions? Options = null);
+    ReactorFlowOptions? Options = null,
+    IReadOnlyDictionary<string, Func<ReactorFlowEdgeContext, Element>>? EdgeTypes = null,
+    Action<string, ReactorFlowConnection>? OnReconnect = null,
+    Action<string>? OnNodeDoubleClick = null,
+    Action<string>? OnNodeContextMenu = null,
+    Action<string>? OnNodeDragStart = null,
+    Action<string>? OnNodeDragStop = null,
+    Action<string>? OnEdgeDoubleClick = null,
+    Action? OnPaneClick = null,
+    Action? OnPaneContextMenu = null,
+    Action<IReadOnlyList<string>>? OnSelectionChange = null,
+    Action<string, string?>? OnConnectStart = null,
+    Action? OnConnectEnd = null);

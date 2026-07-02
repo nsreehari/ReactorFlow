@@ -25,6 +25,7 @@ internal sealed class SampleApp : Component
     {
         (IReadOnlyList<ReactorFlowNode> nodes, Action<IReadOnlyList<ReactorFlowNode>> setNodes) = UseState(SeedNodes());
         (IReadOnlyList<ReactorFlowEdge> edges, Action<IReadOnlyList<ReactorFlowEdge>> setEdges) = UseState(SeedEdges());
+        (string status, Action<string> setStatus) = UseState("ready");
 
         var nodeTypes = new Dictionary<string, Func<ReactorFlowNodeContext, Element>>
         {
@@ -36,14 +37,37 @@ internal sealed class SampleApp : Component
             ["resizable"] = ctx => ResizableCard(ctx),
         };
 
+        // A custom edge type: the standard path (BaseEdge) plus a delete button at its center.
+        var edgeTypes = new Dictionary<string, Func<ReactorFlowEdgeContext, Element>>
+        {
+            ["button"] = ctx => Canvas(
+                ReactorFlow.BaseEdge(ctx),
+                Border(
+                    Button("\u2715", () => setEdges(edges.Where(e => e.Id != ctx.Id).ToList()))
+                        .AutomationName("Delete edge"))
+                    .Background(new SolidColorBrush(Color.FromArgb(230, 40, 40, 48)))
+                    .CornerRadius(10)
+                    .Canvas(ctx.Center.X - 14, ctx.Center.Y - 14)),
+        };
+
         return Component<ReactorFlow, ReactorFlowProps>(new ReactorFlowProps(
             Nodes: nodes,
             Edges: edges,
             NodeTypes: nodeTypes,
+            EdgeTypes: edgeTypes,
             OnNodesChange: changes => setNodes(ReactorFlow.ApplyNodeChanges(changes, nodes)),
             OnEdgesChange: changes => setEdges(ReactorFlow.ApplyEdgeChanges(changes, edges)),
             OnConnect: connection => setEdges(AddEdge(edges, connection)),
+            OnReconnect: (edgeId, connection) => setEdges(ReactorFlow.ReconnectEdge(edgeId, connection, edges)),
             IsValidConnection: connection => connection.Source != connection.Target,
+            OnNodeDoubleClick: id => setStatus($"double-clicked {id}"),
+            OnNodeContextMenu: id => setStatus($"context menu on {id}"),
+            OnEdgeDoubleClick: id => setStatus($"double-clicked edge {id}"),
+            OnPaneClick: () => setStatus("pane clicked"),
+            OnPaneContextMenu: () => setStatus("pane context menu"),
+            OnSelectionChange: ids => setStatus(ids.Count == 0 ? "selection cleared" : $"selected: {string.Join(", ", ids)}"),
+            OnConnectStart: (nodeId, portId) => setStatus($"connecting from {nodeId}:{portId}"),
+            OnConnectEnd: () => setStatus("connect ended"),
             Options: new ReactorFlowOptions(
                 ShowAlignmentGuides: true,
                 OnlyRenderVisibleElements: true),
@@ -52,7 +76,7 @@ internal sealed class SampleApp : Component
             {
                 ReactorFlow.MiniMap(ReactorFlowCorner.BottomRight),
                 ReactorFlow.Controls(ReactorFlowCorner.BottomLeft),
-                ReactorFlow.Panel(ReactorFlowCorner.TopLeft, HeaderPanel()),
+                ReactorFlow.Panel(ReactorFlowCorner.TopLeft, HeaderPanel(status)),
             }));
     }
 
@@ -110,15 +134,18 @@ internal sealed class SampleApp : Component
             .Width(ctx.Width)
             .Height(ctx.Height);
 
-    private static Element HeaderPanel()
+    private static Element HeaderPanel(string status)
         => Border(
             VStack(2,
                 TextBlock("Reactor.Community.ReactorFlow")
                     .FontSize(15)
                     .Foreground(new SolidColorBrush(Colors.White)),
-                TextBlock("Drag nodes (guides align) • Shift+drag to marquee-select • scroll to zoom • drag a port to connect • Delete removes selection")
+                TextBlock("Drag nodes (guides align) • Shift+drag to marquee-select • scroll to zoom • drag a port to connect • select an edge then drag an endpoint to reconnect • Delete removes selection")
                     .FontSize(11)
-                    .Foreground(new SolidColorBrush(Color.FromArgb(210, 255, 255, 255))))
+                    .Foreground(new SolidColorBrush(Color.FromArgb(210, 255, 255, 255))),
+                TextBlock($"event: {status}")
+                    .FontSize(11)
+                    .Foreground(new SolidColorBrush(Color.FromArgb(255, 130, 200, 255))))
                 .Margin(14, 10))
             .Background(new SolidColorBrush(Color.FromArgb(220, 40, 40, 48)))
             .CornerRadius(10);
@@ -157,9 +184,12 @@ internal sealed class SampleApp : Component
     private static IReadOnlyList<ReactorFlowEdge> SeedEdges() => new List<ReactorFlowEdge>
     {
         new("e1", "input", "counter", "out", "in", Label: "flow"),
-        new("e2", "input", "stats", "aux", "in", Kind: ReactorFlowEdgeKind.SmoothStep, Label: "aux"),
+        new("e2", "input", "stats", "aux", "in", Kind: ReactorFlowEdgeKind.SmoothStep, Label: "aux",
+            MarkerEnd: ReactorFlowEdgeMarker.ArrowClosed),
         new("e3", "counter", "output", "out", "in", Animated: true, Label: "count"),
-        new("e4", "stats", "output", "out", "note", Kind: ReactorFlowEdgeKind.Step),
+        // A custom "button" edge type — draws BaseEdge plus an inline delete button at its center.
+        new("e4", "stats", "output", "out", "note", Kind: ReactorFlowEdgeKind.Step, Type: "button",
+            MarkerEnd: ReactorFlowEdgeMarker.Dot),
     };
 
     private static IReadOnlyList<ReactorFlowEdge> AddEdge(

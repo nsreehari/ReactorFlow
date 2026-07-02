@@ -56,9 +56,20 @@ public sealed class MyBoard : Component
 | `onConnect(connection)` | `OnConnect(ReactorFlowConnection)` |
 | `isValidConnection(connection)` | `IsValidConnection(ReactorFlowConnection) => bool` |
 | `onNodeClick` / `onEdgeClick` | `OnNodeClick` / `OnEdgeClick` |
+| `onNodeDoubleClick` / `onNodeContextMenu` | `OnNodeDoubleClick` / `OnNodeContextMenu` |
+| `onNodeDragStart` / `onNodeDragStop` | `OnNodeDragStart` / `OnNodeDragStop` |
+| `onEdgeDoubleClick` | `OnEdgeDoubleClick` |
+| `onPaneClick` / `onPaneContextMenu` | `OnPaneClick` / `OnPaneContextMenu` |
+| `onSelectionChange` | `OnSelectionChange(IReadOnlyList<string> nodeIds)` |
+| `onConnectStart` / `onConnectEnd` | `OnConnectStart(nodeId, portId)` / `OnConnectEnd` |
 | `onNodesChange` / `applyNodeChanges` | `OnNodesChange` / `ReactorFlow.ApplyNodeChanges` |
 | `onEdgesChange` / `applyEdgeChanges` | `OnEdgesChange` / `ReactorFlow.ApplyEdgeChanges` |
 | `getConnectedEdges(node, edges)` | `ReactorFlow.GetConnectedEdges(nodeId, edges)` |
+| `screenToFlowPosition` / `flowToScreenPosition` | `ReactorFlow.ScreenToFlowPosition` / `FlowToScreenPosition` |
+| `onReconnect` / `reconnectEdge` | `OnReconnect` / `ReactorFlow.ReconnectEdge(edgeId, connection, edges)` |
+| `edgeTypes` | `EdgeTypes` (`Func<ReactorFlowEdgeContext, Element>` per key) |
+| `<BaseEdge />` | `ReactorFlow.BaseEdge(ctx, …)` |
+| `MarkerType.Arrow` / `ArrowClosed` | `ReactorFlowEdgeMarker` on `ReactorFlowEdge.MarkerStart` / `MarkerEnd` |
 | `snapToGrid` / `snapGrid` | `ReactorFlowOptions.SnapToGrid` / `SnapGridSize` |
 | `onlyRenderVisibleElements` | `ReactorFlowOptions.OnlyRenderVisibleElements` |
 | `parentId` (sub-flows) | `ReactorFlowNode.ParentId` |
@@ -99,6 +110,33 @@ Edges are drawn as native `PathGeometry` — no external connector library:
 
 Each edge supports a `Label`, a `Color`, `StrokeWidth`, and `Animated` marching-ants. Only animated edges re-render on the animation tick.
 
+Endpoint arrowheads are set per edge through `MarkerStart` / `MarkerEnd` (`ReactorFlowEdgeMarker.None` / `Arrow` / `ArrowClosed` / `Dot`); the default edge ends in an `Arrow`.
+
+### Custom edges
+
+Register a renderer per `ReactorFlowEdge.Type` via `EdgeTypes` — the React Flow `edgeTypes` shape. A renderer receives a `ReactorFlowEdgeContext` (resolved endpoints, sides, selection, theme, and `Center`) and returns any `Element`. Draw the standard path with `ReactorFlow.BaseEdge(ctx, …)` (React Flow's `<BaseEdge>`) and add your own label or button at `ctx.Center`:
+
+```csharp
+var edgeTypes = new Dictionary<string, Func<ReactorFlowEdgeContext, Element>>
+{
+    ["button"] = ctx => Canvas(
+        ReactorFlow.BaseEdge(ctx),
+        Button("+", () => AddNodeOnEdge(ctx.Id)).Canvas(ctx.Center.X, ctx.Center.Y)),
+};
+```
+
+### Reconnecting edges
+
+Supply `OnReconnect` (and leave `ReactorFlowOptions.EdgesReconnectable` on) to let users drag a selected edge's endpoint onto a different port. The handler receives the edge id and the new `ReactorFlowConnection`; apply it with the pure `ReactorFlow.ReconnectEdge(edgeId, connection, edges)` helper.
+
+## Events
+
+Beyond `OnNodeClick` / `OnEdgeClick`, ReactorFlow raises the full React Flow interaction surface: `OnNodeDoubleClick`, `OnNodeContextMenu`, `OnNodeDragStart` / `OnNodeDragStop`, `OnEdgeDoubleClick`, `OnPaneClick` / `OnPaneContextMenu`, `OnSelectionChange` (the current selected-node id list), and `OnConnectStart` / `OnConnectEnd` around a drag-to-connect gesture. Dragging any node in a multi-selection moves the whole selection together.
+
+### Coordinate helpers
+
+`ReactorFlow.ScreenToFlowPosition(point, viewport)` and `FlowToScreenPosition(point, viewport)` convert between pane-relative screen points and world/flow coordinates — the React Flow `screenToFlowPosition` / `flowToScreenPosition` pair — for hit-testing, drop targets, or placing new nodes under the pointer.
+
 ## Selection & editing
 
 Nodes and edges are selectable and deletable out of the box:
@@ -124,7 +162,7 @@ See the [docs](docs/README.md) for full guides and the API reference.
 
 ## Sample
 
-The [sample app](samples/Reactor.Community.ReactorFlow.Sample) is a self-contained board with several node types (including an interactive stateful counter, a sub-flow group with child nodes, and a resizable node with a `NodeToolbar` + `NodeResizer`), ports on all four sides, labeled / smooth-step / animated edges, drag-to-connect, marquee multi-select, alignment guides, pan/zoom, and the `Background` / `MiniMap` / `Controls` / `Panel` chrome.
+The [sample app](samples/Reactor.Community.ReactorFlow.Sample) is a self-contained board with several node types (including an interactive stateful counter, a sub-flow group with child nodes, and a resizable node with a `NodeToolbar` + `NodeResizer`), ports on all four sides, labeled / smooth-step / animated edges with different end markers, a custom `EdgeTypes` "button" edge (built on `BaseEdge`) with an inline delete button, drag-to-connect, edge reconnection, marquee multi-select and group multi-drag, alignment guides, pan/zoom, a live event read-out wired to the full event surface, and the `Background` / `MiniMap` / `Controls` / `Panel` chrome.
 
 ```
 dotnet run --project samples/Reactor.Community.ReactorFlow.Sample

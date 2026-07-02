@@ -12,8 +12,16 @@
 | `OnNodesChange` | `Action<IReadOnlyList<ReactorFlowNodeChange>>?` | Pair with `ApplyNodeChanges`. |
 | `OnEdgesChange` | `Action<IReadOnlyList<ReactorFlowEdgeChange>>?` | Pair with `ApplyEdgeChanges`. |
 | `OnNodeClick` / `OnEdgeClick` | `Action<string>?` | Element id. |
+| `OnNodeDoubleClick` / `OnNodeContextMenu` | `Action<string>?` | Node id. |
+| `OnNodeDragStart` / `OnNodeDragStop` | `Action<string>?` | Node id, at drag start/end. |
+| `OnEdgeDoubleClick` | `Action<string>?` | Edge id. |
+| `OnPaneClick` / `OnPaneContextMenu` | `Action?` | Empty-pane click / right-click. |
+| `OnSelectionChange` | `Action<IReadOnlyList<string>>?` | Current selected-node ids. |
+| `OnConnectStart` / `OnConnectEnd` | `Action<string, string?>?` / `Action?` | Around a drag-connect gesture. |
 | `OnConnect` | `Action<ReactorFlowConnection>?` | Fires on a completed drag-connect. |
 | `IsValidConnection` | `Func<ReactorFlowConnection, bool>?` | Return `false` to veto a connection. |
+| `EdgeTypes` | `IReadOnlyDictionary<string, Func<ReactorFlowEdgeContext, Element>>?` | `type -> renderer` registry for custom edges. |
+| `OnReconnect` | `Action<string, ReactorFlowConnection>?` | Edge id + new connection when an endpoint is dragged. |
 | `Background` | `Element?` | Bottom, world-tracking layer. |
 | `Overlays` | `IReadOnlyList<Element>?` | Screen-space, corner-anchored layer. |
 | `Options` | `ReactorFlowOptions?` | Behavioral options. |
@@ -29,7 +37,16 @@ Draggable = true, Selectable = true, ParentId = null`
 
 `Id, Source, Target, SourcePort = null, TargetPort = null, Kind = Default, Label = null,
 Animated = false, Hidden = false, Selectable = true, Color = null, StrokeWidth = 2,
-CornerRadius = 0, Data = null`
+CornerRadius = 0, Data = null, MarkerStart = None, MarkerEnd = Arrow, Type = "default"`
+
+`MarkerStart` / `MarkerEnd` are `ReactorFlowEdgeMarker` (`None` / `Arrow` / `ArrowClosed` / `Dot`).
+`Type` keys into `ReactorFlowProps.EdgeTypes` for a custom renderer.
+
+## `ReactorFlowEdgeContext`
+
+Passed to a custom edge renderer (`EdgeTypes` value):
+`Edge, SourceX, SourceY, SourceSide, TargetX, TargetY, TargetSide, Selected, Theme`, plus
+`Id => Edge.Id` and `Center` (midpoint of the two endpoints).
 
 ## `ReactorFlowOptions`
 
@@ -56,6 +73,7 @@ CornerRadius = 0, Data = null`
 | `OnlyRenderVisibleElements` | `false` | Cull off-screen nodes/edges. |
 | `VirtualizationMargin` | `200` | Extra render margin (px) for culling. |
 | `SelectionOnDrag` | `false` | Plain pane drag draws a marquee. |
+| `EdgesReconnectable` | `true` | Show endpoint drag handles on a selected edge (with `OnReconnect`). |
 
 ## Static helpers on `ReactorFlow`
 
@@ -68,6 +86,10 @@ CornerRadius = 0, Data = null`
 | `GetVisibleNodes(nodes, viewport, paneSize, margin)` | Cull to the viewport. |
 | `Snap(value, grid)` | Snap a coordinate to a grid multiple. |
 | `FitView(nodes, paneSize, padding, minZoom, maxZoom)` | Compute a framing viewport. |
+| `ScreenToFlowPosition(point, viewport)` | Pane-relative point to world coordinates. |
+| `FlowToScreenPosition(point, viewport)` | World point to pane-relative coordinates. |
+| `ReconnectEdge(edgeId, connection, edges)` | Replace an edge's endpoints (pure). |
+| `BaseEdge(ctx, color?, width?, animated?, markerStart?, markerEnd?)` | Draw the standard edge path inside a custom edge renderer. |
 
 ## Composable factories on `ReactorFlow`
 

@@ -21,14 +21,16 @@ internal sealed record ReactorFlowEdgeViewProps(
     Color Color,
     double Width,
     bool Animated,
-    bool Arrow,
     string? Label,
     Color Text,
     Color Surface,
     Color SurfaceStroke,
+    ReactorFlowEdgeMarker MarkerStart = ReactorFlowEdgeMarker.None,
+    ReactorFlowEdgeMarker MarkerEnd = ReactorFlowEdgeMarker.None,
     bool Selected = false,
     Color SelectedColor = default,
-    Action? OnPressed = null);
+    Action? OnPressed = null,
+    Action? OnDoubleTapped = null);
 
 /// <summary>
 /// Draws a single edge as native vector geometry (React Flow's edge-path model): a bezier, step,
@@ -71,24 +73,37 @@ internal sealed class ReactorFlowEdgeView : Component<ReactorFlowEdgeViewProps>
 
         // A transparent, wider hit path makes the thin edge easy to click (React Flow's
         // interaction path). It needs its own geometry — a geometry attaches to one path only.
-        if (Props.OnPressed is not null)
+        if (Props.OnPressed is not null || Props.OnDoubleTapped is not null)
         {
             ReactorFlowEdgeGeometry.Built hit = ReactorFlowEdgeGeometry.Build(
                 Props.Kind, start, Props.SourceSide, end, Props.TargetSide, Props.CornerRadius);
-            children.Add(Path2D()
-                .Set(p => p.Data = hit.Geometry)
+            Element hitPath = (Path2D() with { Data = hit.Geometry })
                 .Stroke(new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)))
                 .StrokeThickness(Math.Max(12, Props.Width + 12))
-                .StrokeLineJoin(PenLineJoin.Round)
-                .OnPointerPressed((_, args) =>
+                .StrokeLineJoin(PenLineJoin.Round);
+
+            if (Props.OnPressed is not null)
+            {
+                hitPath = hitPath.OnPointerPressed((_, args) =>
                 {
                     Props.OnPressed();
                     args.Handled = true;
-                }));
+                });
+            }
+
+            if (Props.OnDoubleTapped is not null)
+            {
+                hitPath = hitPath.OnDoubleTapped((_, args) =>
+                {
+                    Props.OnDoubleTapped();
+                    args.Handled = true;
+                });
+            }
+
+            children.Add(hitPath);
         }
 
-        var path = Path2D()
-            .Set(p => p.Data = built.Geometry)
+        var path = (Path2D() with { Data = built.Geometry })
             .Stroke(brush)
             .StrokeThickness(strokeWidth)
             .StrokeLineJoin(PenLineJoin.Round);
@@ -100,9 +115,17 @@ internal sealed class ReactorFlowEdgeView : Component<ReactorFlowEdgeViewProps>
 
         children.Add(path);
 
-        if (Props.Arrow)
+        Element? endMarker = BuildMarker(built.Tip, built.EndDir, Props.MarkerEnd, strokeColor, Props.Width);
+        if (endMarker is not null)
         {
-            children.Add(BuildArrow(built.Tip, built.EndDir, strokeColor, Props.Width));
+            children.Add(endMarker);
+        }
+
+        (double sdx, double sdy) = ReactorFlowEdgeGeometry.Dir(Props.SourceSide);
+        Element? startMarker = BuildMarker(start, (-sdx, -sdy), Props.MarkerStart, strokeColor, Props.Width);
+        if (startMarker is not null)
+        {
+            children.Add(startMarker);
         }
 
         if (!string.IsNullOrEmpty(Props.Label))
@@ -121,7 +144,25 @@ internal sealed class ReactorFlowEdgeView : Component<ReactorFlowEdgeViewProps>
         return Canvas(children.ToArray());
     }
 
-    private static Element BuildArrow(Point tip, (double X, double Y) dir, Color color, double width)
+    private static Element? BuildMarker(Point at, (double X, double Y) dir, ReactorFlowEdgeMarker marker, Color color, double width) => marker switch
+    {
+        ReactorFlowEdgeMarker.Arrow => BuildArrow(at, dir, color, width, closed: false),
+        ReactorFlowEdgeMarker.ArrowClosed => BuildArrow(at, dir, color, width, closed: true),
+        ReactorFlowEdgeMarker.Dot => BuildDot(at, color, width),
+        _ => null,
+    };
+
+    private static Element BuildDot(Point at, Color color, double width)
+    {
+        double d = Math.Max(6, width * 3);
+        return Ellipse()
+            .Width(d)
+            .Height(d)
+            .Fill(new SolidColorBrush(color))
+            .Canvas(at.X - (d / 2), at.Y - (d / 2));
+    }
+
+    private static Element BuildArrow(Point tip, (double X, double Y) dir, Color color, double width, bool closed = true)
     {
         double len = Math.Max(9, width * 3.2);
         double half = len * 0.46;
@@ -130,13 +171,26 @@ internal sealed class ReactorFlowEdgeView : Component<ReactorFlowEdgeViewProps>
         var left = new Point(back.X + (-dy * half), back.Y + (dx * half));
         var right = new Point(back.X - (-dy * half), back.Y - (dx * half));
 
+        if (!closed)
+        {
+            var open = new PathFigure { StartPoint = left, IsClosed = false, IsFilled = false };
+            open.Segments.Add(new LineSegment { Point = tip });
+            open.Segments.Add(new LineSegment { Point = right });
+            var openGeo = new PathGeometry();
+            openGeo.Figures.Add(open);
+            return (Path2D() with { Data = openGeo })
+                .Stroke(new SolidColorBrush(color))
+                .StrokeThickness(Math.Max(1, width))
+                .StrokeLineJoin(PenLineJoin.Round);
+        }
+
         var figure = new PathFigure { StartPoint = tip, IsClosed = true, IsFilled = true };
         figure.Segments.Add(new LineSegment { Point = left });
         figure.Segments.Add(new LineSegment { Point = right });
         var geometry = new PathGeometry();
         geometry.Figures.Add(figure);
 
-        return Path2D().Set(p => p.Data = geometry).Fill(new SolidColorBrush(color));
+        return (Path2D() with { Data = geometry }).Fill(new SolidColorBrush(color));
     }
 }
 

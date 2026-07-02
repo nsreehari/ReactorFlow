@@ -318,3 +318,98 @@ public class GetAbsolutePositionTests
         Assert.Equal(700, y, precision: 6);
     }
 }
+
+public class CoordinateTransformTests
+{
+    [Fact]
+    public void ScreenToFlow_InvertsViewportPanAndZoom()
+    {
+        var viewport = new ReactorFlowViewport(100, 40, 2);
+        Point flow = ReactorFlow.ScreenToFlowPosition(new Point(300, 240), viewport);
+
+        Assert.Equal(100, flow.X, precision: 6);
+        Assert.Equal(100, flow.Y, precision: 6);
+    }
+
+    [Fact]
+    public void FlowToScreen_AppliesViewportPanAndZoom()
+    {
+        var viewport = new ReactorFlowViewport(100, 40, 2);
+        Point screen = ReactorFlow.FlowToScreenPosition(new Point(100, 100), viewport);
+
+        Assert.Equal(300, screen.X, precision: 6);
+        Assert.Equal(240, screen.Y, precision: 6);
+    }
+
+    [Fact]
+    public void ScreenToFlow_And_FlowToScreen_RoundTrip()
+    {
+        var viewport = new ReactorFlowViewport(-73, 12.5, 1.6);
+        var original = new Point(214, 389);
+
+        Point roundTrip = ReactorFlow.FlowToScreenPosition(
+            ReactorFlow.ScreenToFlowPosition(original, viewport), viewport);
+
+        Assert.Equal(original.X, roundTrip.X, precision: 6);
+        Assert.Equal(original.Y, roundTrip.Y, precision: 6);
+    }
+
+    [Fact]
+    public void ScreenToFlow_TreatsNonPositiveZoomAsOne()
+    {
+        var viewport = new ReactorFlowViewport(10, 20, 0);
+        Point flow = ReactorFlow.ScreenToFlowPosition(new Point(50, 60), viewport);
+
+        Assert.Equal(40, flow.X, precision: 6);
+        Assert.Equal(40, flow.Y, precision: 6);
+    }
+}
+
+public class ReconnectEdgeTests
+{
+    private static IReadOnlyList<ReactorFlowEdge> Edges() => new List<ReactorFlowEdge>
+    {
+        new("e1", "a", "b", "out", "in"),
+        new("e2", "b", "c", "out", "in"),
+    };
+
+    [Fact]
+    public void ReplacesEndpointsOfMatchingEdge()
+    {
+        var result = ReactorFlow.ReconnectEdge(
+            "e1",
+            new ReactorFlowConnection("a", "out", "c", "in"),
+            Edges());
+
+        ReactorFlowEdge e1 = result.Single(e => e.Id == "e1");
+        Assert.Equal("a", e1.Source);
+        Assert.Equal("out", e1.SourcePort);
+        Assert.Equal("c", e1.Target);
+        Assert.Equal("in", e1.TargetPort);
+    }
+
+    [Fact]
+    public void LeavesOtherEdgesUntouched()
+    {
+        var original = Edges();
+        var result = ReactorFlow.ReconnectEdge(
+            "e1",
+            new ReactorFlowConnection("a", "out", "c", "in"),
+            original);
+
+        ReactorFlowEdge e2 = result.Single(e => e.Id == "e2");
+        Assert.Equal(original.Single(e => e.Id == "e2"), e2);
+    }
+
+    [Fact]
+    public void UnknownEdgeId_ReturnsListUnchanged()
+    {
+        var original = Edges();
+        var result = ReactorFlow.ReconnectEdge(
+            "missing",
+            new ReactorFlowConnection("a", "out", "c", "in"),
+            original);
+
+        Assert.Equal(original, result);
+    }
+}
