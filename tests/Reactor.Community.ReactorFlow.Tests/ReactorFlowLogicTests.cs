@@ -489,6 +489,122 @@ public class DeriveEdgesTests
     }
 }
 
+public class PortLocalPointTests
+{
+    private static readonly ReactorFlowNode Node = new("n", 10, 20, 100, 40);
+
+    [Fact]
+    public void CenteredPortsSitAtSideMidpoints()
+    {
+        Assert.Equal((50d, 0d), ReactorFlow.PortLocalPoint(Node, new("t", ReactorFlowPosition.Top)));
+        Assert.Equal((50d, 40d), ReactorFlow.PortLocalPoint(Node, new("b", ReactorFlowPosition.Bottom)));
+        Assert.Equal((0d, 20d), ReactorFlow.PortLocalPoint(Node, new("l", ReactorFlowPosition.Left)));
+        Assert.Equal((100d, 20d), ReactorFlow.PortLocalPoint(Node, new("r", ReactorFlowPosition.Right)));
+    }
+
+    [Fact]
+    public void AlignmentMovesAnchorAlongTheSide()
+    {
+        // Custom port content is centered on exactly this anchor, so the chip center and the
+        // edge endpoint always coincide for any side/alignment.
+        Assert.Equal((25d, 0d), ReactorFlow.PortLocalPoint(Node, new("t", ReactorFlowPosition.Top, Alignment: 0.25)));
+        Assert.Equal((100d, 30d), ReactorFlow.PortLocalPoint(Node, new("r", ReactorFlowPosition.Right, Alignment: 0.75)));
+        Assert.Equal((0d, 40d), ReactorFlow.PortLocalPoint(Node, new("l", ReactorFlowPosition.Left, Alignment: 1.0)));
+    }
+}
+
+public class MiniMapProjectionTests
+{
+    [Fact]
+    public void EmptyGraphUsesSeededBounds()
+    {
+        MiniMapProjection.Frame frame = MiniMapProjection.Compute(new List<ReactorFlowNode>(), 200);
+
+        // Seeded content window is (0,0)-(400,300): the frame keeps a stable aspect and scale.
+        Assert.Equal(200, frame.FrameW);
+        Assert.True(frame.FrameH is >= 90 and <= 160);
+        Assert.True(frame.Scale > 0);
+    }
+
+    [Fact]
+    public void WorldToMiniAndBackRoundTrips()
+    {
+        var nodes = new List<ReactorFlowNode>
+        {
+            new("a", -100, -50, 120, 60),
+            new("b", 500, 400, 120, 60),
+        };
+        MiniMapProjection.Frame frame = MiniMapProjection.Compute(nodes, 220);
+
+        (double mx, double my) = MiniMapProjection.WorldToMini(frame, 300, 220);
+        (double wx, double wy) = MiniMapProjection.MiniToWorld(frame, mx, my);
+
+        Assert.Equal(300, wx, 6);
+        Assert.Equal(220, wy, 6);
+    }
+
+    [Fact]
+    public void HiddenNodesDoNotExpandBounds()
+    {
+        var withHidden = new List<ReactorFlowNode>
+        {
+            new("a", 0, 0, 100, 50),
+            new("b", 5000, 5000, 100, 50, Hidden: true),
+        };
+        var withoutHidden = new List<ReactorFlowNode> { new("a", 0, 0, 100, 50) };
+
+        MiniMapProjection.Frame a = MiniMapProjection.Compute(withHidden, 200);
+        MiniMapProjection.Frame b = MiniMapProjection.Compute(withoutHidden, 200);
+
+        Assert.Equal(b.Scale, a.Scale, 9);
+        Assert.Equal(b.FrameH, a.FrameH, 9);
+    }
+
+    [Fact]
+    public void CenterOnPlacesWorldPointAtPaneCenter()
+    {
+        var vp = new ReactorFlowViewport(0, 0, 2);
+        var pane = new Size(800, 600);
+
+        ReactorFlowViewport next = MiniMapProjection.CenterOn(vp, pane, 100, 50);
+
+        // Screen position of the world point must land on the pane center.
+        Assert.Equal(400, (100 * next.Zoom) + next.X, 6);
+        Assert.Equal(300, (50 * next.Zoom) + next.Y, 6);
+        Assert.Equal(2, next.Zoom);
+    }
+
+    [Fact]
+    public void ZoomClampsAndKeepsPaneCenterStable()
+    {
+        var vp = new ReactorFlowViewport(120, 90, 1);
+        var pane = new Size(800, 600);
+
+        ReactorFlowViewport zoomed = MiniMapProjection.Zoom(vp, pane, 1.15, 0.3, 2.0);
+
+        Assert.Equal(1.15, zoomed.Zoom, 6);
+        // The world point under the pane center is unchanged by the zoom.
+        double worldBeforeX = (400 - vp.X) / vp.Zoom;
+        double worldAfterX = (400 - zoomed.X) / zoomed.Zoom;
+        Assert.Equal(worldBeforeX, worldAfterX, 6);
+
+        ReactorFlowViewport clamped = MiniMapProjection.Zoom(vp, pane, 100, 0.3, 2.0);
+        Assert.Equal(2.0, clamped.Zoom, 6);
+    }
+
+    [Fact]
+    public void DragToMovesNodeByScaledMiniDelta()
+    {
+        MiniMapProjection.Frame frame = MiniMapProjection.Compute(
+            new List<ReactorFlowNode> { new("a", 0, 0, 100, 50) }, 200);
+
+        (double x, double y) = MiniMapProjection.DragTo(10, 20, (5, 5), (5 + frame.Scale * 30, 5 + frame.Scale * 40), frame.Scale);
+
+        Assert.Equal(40, x, 6);
+        Assert.Equal(60, y, 6);
+    }
+}
+
 public class IntersectionTests
 {
     private static IReadOnlyList<ReactorFlowNode> Nodes() => new List<ReactorFlowNode>

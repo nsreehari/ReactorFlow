@@ -1,6 +1,8 @@
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hooks;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
 using Windows.UI;
@@ -85,24 +87,28 @@ internal sealed class ReactorFlowBackground : Component<ReactorFlowBackgroundPro
     private static double Mod(double value, double m) => ((value % m) + m) % m;
 }
 
-internal sealed record ReactorFlowMiniMapProps(
-    ReactorFlowCorner Corner = ReactorFlowCorner.BottomRight,
-    double Width = 200,
-    double Margin = 16);
-
 /// <summary>
-/// Opt-in mini-map overview anchored to a corner. Reads the live node positions, viewport and
-/// theme from <see cref="ReactorFlowContext"/>.
+/// Pure projection math for the mini-map: maps between world (surface) coordinates and mini-map
+/// pixel coordinates and derives viewport changes for pan / zoom / node-drag interactions. It holds
+/// no UI state so it can be unit-tested directly.
 /// </summary>
-internal sealed class ReactorFlowMiniMap : Component<ReactorFlowMiniMapProps>
+internal static class MiniMapProjection
 {
-    public override Element Render()
-    {
-        ReactorFlowContextValue ctx = UseContext(ReactorFlowContext.Current);
-        ReactorFlowTheme theme = ctx.Theme;
+    /// <summary>
+    /// A computed mini-map frame: the world-space bounds origin, the world→mini scale, the
+    /// centering offsets, and the final frame pixel size.
+    /// </summary>
+    internal readonly record struct Frame(double MinX, double MinY, double Scale, double OffX, double OffY, double FrameW, double FrameH);
 
+    /// <summary>
+    /// Computes the mini-map frame from the live nodes, preserving React Flow's default look: the
+    /// bounds are seeded with a (0,0)-(400,300) window and unioned with every visible node, never
+    /// with the viewport, so an empty graph still yields a stable frame.
+    /// </summary>
+    internal static Frame Compute(IReadOnlyList<ReactorFlowNode> nodes, double width)
+    {
         double minX = 0, minY = 0, maxX = 400, maxY = 300;
-        foreach (ReactorFlowNode n in ctx.Nodes)
+        foreach (ReactorFlowNode n in nodes)
         {
             if (n.Hidden)
             {
@@ -117,20 +123,74 @@ internal sealed class ReactorFlowMiniMap : Component<ReactorFlowMiniMapProps>
 
         double contentW = Math.Max(1, maxX - minX);
         double contentH = Math.Max(1, maxY - minY);
-        double frameW = Props.Width;
+        double frameW = width;
         double frameH = Math.Clamp(frameW * contentH / contentW, 90, 160);
         double scale = Math.Min(frameW / contentW, frameH / contentH);
         double offX = (frameW - (contentW * scale)) / 2;
         double offY = (frameH - (contentH * scale)) / 2;
+        return new Frame(minX, minY, scale, offX, offY, frameW, frameH);
+    }
+
+    /// <summary>Projects a world-space point into mini-map pixel space.</summary>
+    internal static (double X, double Y) WorldToMini(Frame f, double worldX, double worldY)
+        => (f.OffX + ((worldX - f.MinX) * f.Scale), f.OffY + ((worldY - f.MinY) * f.Scale));
+
+    /// <summary>Projects a mini-map pixel point back into world space.</summary>
+    internal static (double X, double Y) MiniToWorld(Frame f, double miniX, double miniY)
+        => (f.MinX + ((miniX - f.OffX) / f.Scale), f.MinY + ((miniY - f.OffY) / f.Scale));
+
+    /// <summary>Pans the viewport so the given world point sits at the surface (pane) center.</summary>
+    internal static ReactorFlowViewport CenterOn(ReactorFlowViewport vp, Size pane, double worldX, double worldY)
+        => vp with { X = (pane.Width / 2) - (worldX * vp.Zoom), Y = (pane.Height / 2) - (worldY * vp.Zoom) };
+
+    /// <summary>
+    /// Zooms the viewport about the pane center by <paramref name="factor"/>, clamped to the
+    /// surface's zoom limits (mirrors the surface's own zoom-around-a-point transform).
+    /// </summary>
+    internal static ReactorFlowViewport Zoom(ReactorFlowViewport vp, Size pane, double factor, double minZoom, double maxZoom)
+    {
+        double px = pane.Width / 2;
+        double py = pane.Height / 2;
+        double target = Math.Clamp(vp.Zoom * factor, minZoom, maxZoom);
+        double applied = vp.Zoom == 0 ? 1 : target / vp.Zoom;
+        return vp with { Zoom = target, X = px - ((px - vp.X) * applied), Y = py - ((py - vp.Y) * applied) };
+    }
+
+    /// <summary>Maps a mini-map drag (start → now, in mini pixels) to a new node world position.</summary>
+    internal static (double X, double Y) DragTo(double startWorldX, double startWorldY, (double X, double Y) startMini, (double X, double Y) nowMini, double scale)
+        => (startWorldX + ((nowMini.X - startMini.X) / scale), startWorldY + ((nowMini.Y - startMini.Y) / scale));
+}
+
+/// <summary>
+/// Opt-in mini-map overview anchored to a corner. Reads the live node positions, viewport and
+/// theme from <see cref="ReactorFlowContext"/>. With the default (options-less) configuration it is
+/// a static overview; <see cref="ReactorFlowMiniMapOptions.Pannable"/> /
+/// <see cref="ReactorFlowMiniMapOptions.Zoomable"/> add React-Flow-style navigation and
+/// <see cref="ReactorFlowMiniMapOptions.NodesDraggable"/> lets nodes be dragged from the map.
+/// </summary>
+internal sealed class ReactorFlowMiniMap : Component<ReactorFlowMiniMapOptions>
+{
+    public override Element Render()
+    {
+        ReactorFlowContextValue ctx = UseContext(ReactorFlowContext.Current);
+        var miniRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.Canvas>();
+        var panRef = UseRef<bool>(false);
+        var dragRef = UseRef<(string Id, double StartWorldX, double StartWorldY, double StartMiniX, double StartMiniY, double Scale)?>(null);
+
+        ReactorFlowTheme theme = ctx.Theme;
+        MiniMapProjection.Frame frame = MiniMapProjection.Compute(ctx.Nodes, Props.Width);
+        double frameW = frame.FrameW;
+        double frameH = frame.FrameH;
+        double scale = frame.Scale;
 
         var children = new List<Element>
         {
-            Rectangle()
+            NonInteractive(Rectangle()
                 .Width(frameW)
                 .Height(frameH)
                 .Fill(new SolidColorBrush(Color.FromArgb(230, theme.Surface.R, theme.Surface.G, theme.Surface.B)))
                 .WithBorder(new SolidColorBrush(theme.SurfaceStroke), 1)
-                .CornerRadius(10),
+                .CornerRadius(10)),
         };
 
         foreach (ReactorFlowNode n in ctx.Nodes)
@@ -140,39 +200,208 @@ internal sealed class ReactorFlowMiniMap : Component<ReactorFlowMiniMapProps>
                 continue;
             }
 
-            children.Add(Rectangle()
-                .Width(Math.Max(4, n.Width * scale))
-                .Height(Math.Max(4, n.Height * scale))
-                .Fill(new SolidColorBrush(theme.Subtle))
-                .CornerRadius(2)
-                .Canvas(offX + ((n.X - minX) * scale), offY + ((n.Y - minY) * scale)));
+            (double nx, double ny) = MiniMapProjection.WorldToMini(frame, n.X, n.Y);
+            Color fill = Props.NodeColor?.Invoke(n) ?? theme.Subtle;
+            double nodeScale = Props.NodeScale?.Invoke(n) ?? 1.0;
+            double baseW = Math.Max(4, n.Width * scale);
+            double baseH = Math.Max(4, n.Height * scale);
+            double rectW = baseW * nodeScale;
+            double rectH = baseH * nodeScale;
+            Element rect = Rectangle()
+                .Width(rectW)
+                .Height(rectH)
+                .Fill(new SolidColorBrush(fill))
+                .CornerRadius(Props.NodeBorderRadius)
+                .Canvas(nx - ((rectW - baseW) / 2), ny - ((rectH - baseH) / 2));
+
+            if (Props.NodeStrokeColor is not null)
+            {
+                rect = rect.WithBorder(new SolidColorBrush(Props.NodeStrokeColor(n)), Props.NodeStrokeWidth);
+            }
+
+            if (Props.NodesDraggable && n.Draggable)
+            {
+                string id = n.Id;
+                double origX = n.X;
+                double origY = n.Y;
+                double frameScale = scale;
+                rect = rect
+                    .OnPointerPressed((sender, args) =>
+                    {
+                        if (miniRef.Current is null)
+                        {
+                            return;
+                        }
+
+                        Point p = args.GetCurrentPoint(miniRef.Current).Position;
+                        dragRef.Current = (id, origX, origY, p.X, p.Y, frameScale);
+                        (sender as UIElement)?.CapturePointer(args.Pointer);
+                        args.Handled = true;
+                    })
+                    .OnPointerMoved((sender, args) =>
+                    {
+                        if (dragRef.Current is not { } d || d.Id != id || miniRef.Current is null)
+                        {
+                            return;
+                        }
+
+                        Point p = args.GetCurrentPoint(miniRef.Current).Position;
+                        (double wx, double wy) = MiniMapProjection.DragTo(d.StartWorldX, d.StartWorldY, (d.StartMiniX, d.StartMiniY), (p.X, p.Y), d.Scale);
+                        ctx.ReportNodesChange(new List<ReactorFlowNodeChange> { new ReactorFlowNodePositionChange(id, wx, wy, Dragging: true) });
+                        args.Handled = true;
+                    })
+                    .OnPointerReleased((sender, args) =>
+                    {
+                        if (dragRef.Current is { } d && d.Id == id && miniRef.Current is not null)
+                        {
+                            Point p = args.GetCurrentPoint(miniRef.Current).Position;
+                            (double wx, double wy) = MiniMapProjection.DragTo(d.StartWorldX, d.StartWorldY, (d.StartMiniX, d.StartMiniY), (p.X, p.Y), d.Scale);
+                            ctx.ReportNodesChange(new List<ReactorFlowNodeChange> { new ReactorFlowNodePositionChange(id, wx, wy, Dragging: false) });
+                        }
+
+                        dragRef.Current = null;
+                        (sender as UIElement)?.ReleasePointerCapture(args.Pointer);
+                        args.Handled = true;
+                    });
+            }
+
+            children.Add(rect);
         }
 
         Size pane = ctx.PaneSize;
         ReactorFlowViewport vp = ctx.Viewport;
         if (pane.Width > 0 && pane.Height > 0 && vp.Zoom > 0)
         {
-            double viewW = pane.Width / vp.Zoom;
-            double viewH = pane.Height / vp.Zoom;
-            double viewX = -vp.X / vp.Zoom;
-            double viewY = -vp.Y / vp.Zoom;
-            children.Add(Rectangle()
-                .Width(Math.Max(6, viewW * scale))
-                .Height(Math.Max(6, viewH * scale))
-                .Fill(new SolidColorBrush(theme.MiniViewport))
-                .WithBorder(new SolidColorBrush(theme.Accent), 1)
-                .CornerRadius(4)
-                .Canvas(offX + ((viewX - minX) * scale), offY + ((viewY - minY) * scale)));
+            double viewWorldX = -vp.X / vp.Zoom;
+            double viewWorldY = -vp.Y / vp.Zoom;
+            (double vx, double vy) = MiniMapProjection.WorldToMini(frame, viewWorldX, viewWorldY);
+            double vw = (pane.Width / vp.Zoom) * scale;
+            double vh = (pane.Height / vp.Zoom) * scale;
+
+            if (Props.MaskColor is Color mask)
+            {
+                var maskBrush = new SolidColorBrush(mask);
+                double x0 = Math.Clamp(vx, 0, frameW);
+                double y0 = Math.Clamp(vy, 0, frameH);
+                double x1 = Math.Clamp(vx + vw, 0, frameW);
+                double y1 = Math.Clamp(vy + vh, 0, frameH);
+
+                void AddMask(double x, double y, double w, double h)
+                {
+                    if (w <= 0 || h <= 0)
+                    {
+                        return;
+                    }
+
+                    children.Add(NonInteractive(Rectangle().Width(w).Height(h).Fill(maskBrush).Canvas(x, y)));
+                }
+
+                AddMask(0, 0, frameW, y0);
+                AddMask(0, y1, frameW, frameH - y1);
+                AddMask(0, y0, x0, y1 - y0);
+                AddMask(x1, y0, frameW - x1, y1 - y0);
+                children.Add(NonInteractive(Rectangle()
+                    .Width(Math.Max(6, x1 - x0))
+                    .Height(Math.Max(6, y1 - y0))
+                    .Fill(new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)))
+                    .WithBorder(new SolidColorBrush(theme.Accent), 1)
+                    .CornerRadius(4)
+                    .Canvas(x0, y0)));
+            }
+            else
+            {
+                children.Add(NonInteractive(Rectangle()
+                    .Width(Math.Max(6, vw))
+                    .Height(Math.Max(6, vh))
+                    .Fill(new SolidColorBrush(theme.MiniViewport))
+                    .WithBorder(new SolidColorBrush(theme.Accent), 1)
+                    .CornerRadius(4)
+                    .Canvas(vx, vy)));
+            }
         }
 
         (HorizontalAlignment h, VerticalAlignment v) = CornerAlign(Props.Corner);
-        return Canvas(children.ToArray())
+        Element canvas = Canvas(children.ToArray())
             .Width(frameW)
             .Height(frameH)
+            .Ref(miniRef);
+
+        if (Props.Pannable)
+        {
+            canvas = canvas
+                .OnPointerPressed((sender, args) =>
+                {
+                    panRef.Current = true;
+                    (sender as UIElement)?.CapturePointer(args.Pointer);
+                    PanTo(ctx, miniRef.Current, frame, args);
+                })
+                .OnPointerMoved((sender, args) =>
+                {
+                    if (panRef.Current)
+                    {
+                        PanTo(ctx, miniRef.Current, frame, args);
+                    }
+                })
+                .OnPointerReleased((sender, args) =>
+                {
+                    panRef.Current = false;
+                    (sender as UIElement)?.ReleasePointerCapture(args.Pointer);
+                });
+        }
+
+        if (Props.Zoomable)
+        {
+            canvas = canvas.OnPointerWheelChanged((sender, args) =>
+            {
+                Size p = ctx.PaneSize;
+                if (p.Width <= 0 || p.Height <= 0)
+                {
+                    return;
+                }
+
+                int delta = args.GetCurrentPoint(sender as UIElement).Properties.MouseWheelDelta;
+                double factor = delta > 0 ? 1.15 : 1 / 1.15;
+                ctx.SetViewport(MiniMapProjection.Zoom(ctx.Viewport, p, factor, ctx.MinZoom, ctx.MaxZoom));
+                args.Handled = true;
+            });
+        }
+
+        return canvas
             .HAlign(h)
             .VAlign(v)
             .Margin(Props.Margin)
             .WithKey("rf-minimap");
+    }
+
+    // Reactor (0.1.0-preview.11) exposes no declarative pointer-transparency modifier
+    // (no UIElement.IsHitTestVisible on the common element surface — see reactor.api.txt).
+    // The mini-map draws the viewport indicator / dim mask visually ON TOP of the node rects,
+    // so those overlay rects must be pointer-transparent to let presses fall through to the
+    // draggable node rects and the pannable Canvas beneath. This single .Set escape hatch is
+    // the honest, minimal workaround for that missing modifier; all overlay call sites route
+    // through here so the seam is one clearly-marked place. Safe against reconciliation because
+    // no Reactor modifier manages IsHitTestVisible. Remove once Reactor ships a declarative modifier.
+    private static Element NonInteractive(RectangleElement e) => e.Set(c => c.IsHitTestVisible = false);
+
+    private static void PanTo(ReactorFlowContextValue ctx, Microsoft.UI.Xaml.Controls.Canvas? canvas, MiniMapProjection.Frame frame, PointerRoutedEventArgs args)
+    {
+        Size pane = ctx.PaneSize;
+        if (canvas is null || pane.Width <= 0 || pane.Height <= 0)
+        {
+            return;
+        }
+
+        Point p = args.GetCurrentPoint(canvas).Position;
+        (double wx, double wy) = MiniMapProjection.MiniToWorld(frame, p.X, p.Y);
+        ReactorFlowViewport next = MiniMapProjection.CenterOn(ctx.Viewport, pane, wx, wy);
+        ReactorFlowViewport cur = ctx.Viewport;
+        if (Math.Abs(next.X - cur.X) < 0.5 && Math.Abs(next.Y - cur.Y) < 0.5)
+        {
+            return;
+        }
+
+        ctx.SetViewport(next);
+        args.Handled = true;
     }
 
     internal static (HorizontalAlignment H, VerticalAlignment V) CornerAlign(ReactorFlowCorner corner) => corner switch

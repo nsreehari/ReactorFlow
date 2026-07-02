@@ -122,7 +122,9 @@ public sealed record ReactorFlowPortLink(
 /// <paramref name="Alignment"/> (0..1 along that side) fixes where the handle sits, so no
 /// live measurement is needed to route edges or start connections. Optionally declare outgoing
 /// <paramref name="Links"/> so <see cref="ReactorFlow.DeriveEdges"/> can build the edge list from
-/// node topology.
+/// node topology. <paramref name="Type"/> selects a custom renderer from
+/// <see cref="ReactorFlowProps.PortTypes"/>; when it resolves, that content is drawn centered on the
+/// handle's anchor point instead of the default dot (edges still anchor to the same point).
 /// </summary>
 public sealed record ReactorFlowPort(
     string Id,
@@ -131,7 +133,8 @@ public sealed record ReactorFlowPort(
     bool Hidden = false,
     bool Connectable = true,
     object? Data = null,
-    IReadOnlyList<ReactorFlowPortLink>? Links = null);
+    IReadOnlyList<ReactorFlowPortLink>? Links = null,
+    string Type = "default");
 
 /// <summary>
 /// A graph node as a pure data record. Visual content is produced by a renderer looked up
@@ -171,6 +174,31 @@ public sealed record ReactorFlowNodeContext(ReactorFlowNode Node, bool Selected,
 
     /// <summary>The node's declared height.</summary>
     public double Height => Node.Height;
+}
+
+/// <summary>
+/// Context handed to a custom port renderer registered in <see cref="ReactorFlowProps.PortTypes"/>
+/// by <see cref="ReactorFlowPort.Type"/>. Carries the owning <paramref name="Node"/> and
+/// <paramref name="Port"/>, the <paramref name="Side"/> the handle sits on, and the handle's
+/// node-local anchor (<paramref name="LocalX"/>, <paramref name="LocalY"/>) — the exact point edges
+/// connect to. The returned element is drawn centered on that anchor, so custom chip content and the
+/// edge endpoint always coincide. <paramref name="Connectable"/> is true when the surface will start
+/// a connection from a pointer press on the content (port is connectable and an
+/// <see cref="ReactorFlowProps.OnConnect"/> handler is wired).
+/// </summary>
+public sealed record ReactorFlowPortContext(
+    ReactorFlowNode Node,
+    ReactorFlowPort Port,
+    ReactorFlowPosition Side,
+    double LocalX,
+    double LocalY,
+    bool Connectable)
+{
+    /// <summary>The port's id.</summary>
+    public string Id => Port.Id;
+
+    /// <summary>The port's opaque payload.</summary>
+    public object? Data => Port.Data;
 }
 
 /// <summary>A directed edge between two nodes (optionally between specific ports).</summary>
@@ -335,7 +363,9 @@ public sealed record ReactorFlowContextValue(
     Action ZoomIn,
     Action ZoomOut,
     Action FitView,
-    Action<IReadOnlyList<ReactorFlowNodeChange>> ReportNodesChange);
+    Action<IReadOnlyList<ReactorFlowNodeChange>> ReportNodesChange,
+    double MinZoom = 0.3,
+    double MaxZoom = 2.0);
 
 /// <summary>Ambient context flowed from <see cref="ReactorFlow"/> to the elements it renders.</summary>
 public static class ReactorFlowContext
@@ -387,13 +417,43 @@ public sealed record ReactorFlowOptions(
     ReactorFlowColorMode ColorMode = ReactorFlowColorMode.System);
 
 /// <summary>
+/// Presentation and interaction options for <see cref="ReactorFlow.MiniMap(ReactorFlowMiniMapOptions)"/>. Every interactive
+/// knob is <b>off by default</b>, so an options-less mini-map keeps React Flow's static-overview
+/// behavior. <paramref name="Pannable"/> lets a drag on the mini-map pan the surface viewport and
+/// <paramref name="Zoomable"/> lets the scroll wheel zoom it (both mirror React Flow's
+/// <c>&lt;MiniMap pannable zoomable /&gt;</c>). <paramref name="NodesDraggable"/> is a community
+/// extension — not a React Flow feature — that lets nodes be dragged from the mini-map; it reports
+/// the same position changes as the main surface, so the standard node-change handling and the
+/// layout hook process it unchanged. <paramref name="NodeColor"/> /
+/// <paramref name="NodeStrokeColor"/> tint each node rect (React Flow's <c>nodeColor</c> /
+/// <c>nodeStrokeColor</c>); leaving <paramref name="MaskColor"/> null keeps the accent viewport
+/// indicator, while setting it draws React Flow's dim mask over the off-screen area instead.
+/// <paramref name="NodeScale"/> multiplies each node rect's size about its center (React Flow's
+/// <c>nodeStrokeWidth</c>-style hook for emphasis) — e.g. enlarge selected or important nodes so
+/// they stand out in the overview; leaving it null keeps every rect at its true scaled size.
+/// </summary>
+public sealed record ReactorFlowMiniMapOptions(
+    ReactorFlowCorner Corner = ReactorFlowCorner.BottomRight,
+    double Width = 200,
+    double Margin = 16,
+    bool Pannable = false,
+    bool Zoomable = false,
+    bool NodesDraggable = false,
+    Func<ReactorFlowNode, Color>? NodeColor = null,
+    Func<ReactorFlowNode, Color>? NodeStrokeColor = null,
+    double NodeStrokeWidth = 1,
+    double NodeBorderRadius = 2,
+    Color? MaskColor = null,
+    Func<ReactorFlowNode, double>? NodeScale = null);
+
+/// <summary>
 /// Props for <see cref="ReactorFlow"/>. Follows React Flow's public vocabulary: data-only
 /// nodes/edges, a type -> renderer registry (<see cref="NodeTypes"/>), a controlled
 /// <see cref="Viewport"/>, change callbacks paired with
 /// <see cref="ReactorFlow.ApplyNodeChanges"/>/<see cref="ReactorFlow.ApplyEdgeChanges"/>,
 /// interactive connect via <see cref="OnConnect"/>, and composable chrome supplied through
 /// <see cref="Background"/> / <see cref="Overlays"/> (e.g. <see cref="ReactorFlow.Background"/>,
-/// <see cref="ReactorFlow.MiniMap"/>, <see cref="ReactorFlow.Controls"/>,
+/// <see cref="ReactorFlow.MiniMap(ReactorFlowMiniMapOptions)"/>, <see cref="ReactorFlow.Controls"/>,
 /// <see cref="ReactorFlow.Panel"/>). Leave <see cref="Viewport"/> null for an uncontrolled
 /// surface that owns its own pan/zoom.
 /// </summary>
@@ -423,4 +483,5 @@ public sealed record ReactorFlowProps(
     Action? OnPaneContextMenu = null,
     Action<IReadOnlyList<string>>? OnSelectionChange = null,
     Action<string, string?>? OnConnectStart = null,
-    Action? OnConnectEnd = null);
+    Action? OnConnectEnd = null,
+    IReadOnlyDictionary<string, Func<ReactorFlowPortContext, Element>>? PortTypes = null);

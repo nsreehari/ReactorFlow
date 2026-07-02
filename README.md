@@ -53,6 +53,7 @@ public sealed class MyBoard : Component
 | `Edge` | `ReactorFlowEdge` (source/target + optional ports, kind, label, animated) |
 | `Handle` (`Position.Left`…) | `ReactorFlowPort` on a node, or `ReactorFlow.Handle(...)` in custom content |
 | `nodeTypes` | `IReadOnlyDictionary<string, Func<ReactorFlowNodeContext, Element>>` |
+| custom handle content | `PortTypes` (`Func<ReactorFlowPortContext, Element>` per `ReactorFlowPort.Type`) |
 | `onConnect(connection)` | `OnConnect(ReactorFlowConnection)` |
 | `isValidConnection(connection)` | `IsValidConnection(ReactorFlowConnection) => bool` |
 | `onNodeClick` / `onEdgeClick` | `OnNodeClick` / `OnEdgeClick` |
@@ -80,7 +81,7 @@ public sealed class MyBoard : Component
 | `parentId` (sub-flows) | `ReactorFlowNode.ParentId` |
 | `<NodeResizer />` / `<NodeToolbar />` | `ReactorFlow.NodeResizer` / `ReactorFlow.NodeToolbar` |
 | `<Background />` | `ReactorFlow.Background(variant, gap, size, color)` |
-| `<MiniMap />` | `ReactorFlow.MiniMap(corner, width, margin)` |
+| `<MiniMap pannable zoomable />` | `ReactorFlow.MiniMap(corner, width, margin)` or `ReactorFlow.MiniMap(ReactorFlowMiniMapOptions)` |
 | `<Controls />` | `ReactorFlow.Controls(corner, showZoom, showFitView, margin)` |
 | `<Panel position>` | `ReactorFlow.Panel(corner, content, margin)` |
 | `fitView()` | `ReactorFlow.FitView(...)`, or the Fit button in `Controls` |
@@ -100,9 +101,40 @@ var nodeTypes = new Dictionary<string, Func<ReactorFlowNodeContext, Element>>
 
 There is no default chrome. A bare `ReactorFlow` is just nodes, edges and a pan/zoom pane. Add `Background`, `MiniMap`, `Controls` or arbitrary `Panel` content only when you want them — pass them via `Background:` (bottom layer) and `Overlays:` (corner-anchored top layer).
 
+### MiniMap interactivity
+
+`ReactorFlow.MiniMap()` is a static overview by default. Pass `ReactorFlowMiniMapOptions` to opt into interaction and styling — every flag defaults off, so the plain call is unchanged:
+
+```csharp
+ReactorFlow.MiniMap(new ReactorFlowMiniMapOptions(
+    ReactorFlowCorner.BottomRight,
+    Pannable: true,        // drag the map to pan the surface (React Flow's `pannable`)
+    Zoomable: true,        // wheel over the map to zoom, clamped to Min/MaxZoom (`zoomable`)
+    NodesDraggable: true,  // drag nodes from the map — emits the same PositionChange stream
+    NodeColor: n => TintByType(n.Type),  // React Flow's `nodeColor`
+    NodeScale: n => n.Type == "output" ? 1.4 : 1.0))  // enlarge emphasized nodes in the overview
+```
+
+`Pannable` recenters the surface on the point under the cursor; `Zoomable` zooms about the surface center within the surface's `MinZoom` / `MaxZoom`. `NodesDraggable` is a community extension (not in React Flow) whose drags flow through the normal `OnNodesChange` / `ApplyNodeChanges` path, so `UsePersistedFlowLayout` persists them too. `NodeColor` / `NodeStrokeColor` restyle node rects, `NodeScale` scales each rect about its center to emphasize nodes, and setting `MaskColor` swaps the accent viewport box for React Flow's dim off-screen mask.
+
 ### Handles / ports
 
 Attach ports to a node via `ReactorFlowNode.Ports` (one per side, or several with `Alignment`), or place `ReactorFlow.Handle(position)` inside custom node content. When `OnConnect` is supplied, dragging from a port draws a live connection and snaps to the nearest target port within `ReactorFlowOptions.ConnectThreshold`.
+
+#### Custom port content
+
+Give a port a `Type` and register a renderer under that key in `ReactorFlowProps.PortTypes` — the same `type -> renderer` shape as `NodeTypes` / `EdgeTypes` — to replace the default dot with any content (a labeled chip, a status badge, an icon). ReactorFlow draws the returned element **centered on the port's anchor point** for any side or alignment, so the custom content and the edge endpoint always coincide, and a pointer press still starts a drag-to-connect when `OnConnect` is wired. Ports without a matching renderer keep the default themed dot.
+
+```csharp
+var portTypes = new Dictionary<string, Func<ReactorFlowPortContext, Element>>
+{
+    ["labeled"] = ctx => Border(
+            TextBlock(ctx.Data?.ToString() ?? ctx.Id).Margin(8, 2))
+        .CornerRadius(9),
+};
+// node port: new ReactorFlowPort("out", ReactorFlowPosition.Right, Type: "labeled", Data: "sum")
+// props:     new ReactorFlowProps(..., PortTypes: portTypes)
+```
 
 ## Edges
 
@@ -208,7 +240,7 @@ See the [docs](docs/README.md) for full guides and the API reference.
 
 ## Sample
 
-The [sample app](samples/Reactor.Community.ReactorFlow.Sample) is a self-contained board with several node types (including an interactive stateful counter, a sub-flow group with child nodes, and a resizable node with a `NodeToolbar` + `NodeResizer`), ports on all four sides, labeled / smooth-step / animated edges with different end markers, a custom `EdgeTypes` "button" edge (built on `BaseEdge`) with an inline delete button, drag-to-connect, edge reconnection, marquee multi-select and group multi-drag, alignment guides, pan/zoom, a live event read-out wired to the full event surface, and the `Background` / `MiniMap` / `Controls` / `Panel` chrome.
+The [sample app](samples/Reactor.Community.ReactorFlow.Sample) is a self-contained board with several node types (including an interactive stateful counter, a sub-flow group with child nodes, and a resizable node with a `NodeToolbar` + `NodeResizer`), ports on all four sides including a labeled-chip custom `PortTypes` handle, labeled / smooth-step / animated edges with different end markers, a custom `EdgeTypes` "button" edge (built on `BaseEdge`) with an inline delete button, drag-to-connect, edge reconnection, marquee multi-select and group multi-drag, alignment guides, pan/zoom, a live event read-out wired to the full event surface, and the `Background` / `MiniMap` (pannable, zoomable, node-draggable, type-tinted, with `NodeScale` emphasis) / `Controls` / `Panel` chrome.
 
 ```
 dotnet run --project samples/Reactor.Community.ReactorFlow.Sample

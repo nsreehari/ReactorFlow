@@ -5,6 +5,26 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0-preview.1] - 2026-07-02
+
+Adds an interactive mini-map, custom port content, and mini-map node scaling.
+
+### Added
+
+- Interactive mini-map via the new `ReactorFlow.MiniMap(ReactorFlowMiniMapOptions)` overload. Every knob is off by default, so the parameterless `MiniMap(corner, width, margin)` still renders the same static overview:
+  - `Pannable` — dragging the mini-map pans the surface so the point under the cursor becomes the viewport center (React Flow's `pannable`).
+  - `Zoomable` — the scroll wheel over the mini-map zooms the surface about its center, clamped to the surface's `MinZoom` / `MaxZoom` (React Flow's `zoomable`).
+  - `NodesDraggable` — a community extension (not a React Flow feature) that lets nodes be dragged from the mini-map; it emits the same `PositionChange` stream as the main surface, so `ApplyNodeChanges` and `UsePersistedFlowLayout` handle it unchanged.
+  - `NodeColor` / `NodeStrokeColor` / `NodeStrokeWidth` / `NodeBorderRadius` restyle the node rects (React Flow's `nodeColor` / `nodeStrokeColor`), and `MaskColor` swaps the accent viewport indicator for React Flow's dim off-screen mask.
+  - `NodeScale` — a `Func<ReactorFlowNode, double>` that scales each node rect about its center, so important or selected nodes can be emphasized in the overview (React Flow's `nodeStrokeWidth`-style emphasis hook). Leaving it null keeps every rect at its true scaled size.
+- Custom port content via a `PortTypes` registry (`IReadOnlyDictionary<string, Func<ReactorFlowPortContext, Element>>`) mirroring `NodeTypes` / `EdgeTypes`. Set `ReactorFlowPort.Type` to select a renderer; ReactorFlow draws the returned content **centered on the port's anchor point** (any side, any alignment), so the custom chip and the edge endpoint always coincide, and a pointer press still starts a drag-to-connect when `OnConnect` is wired. Ports without a matching renderer keep the default themed dot, so this is fully backward-compatible. The new `ReactorFlowPortContext` carries the owning node/port, the side, the node-local anchor, and whether a connection can start.
+- Sample's editor mini-map is now pannable, zoomable, node-draggable, tints each node by type, and enlarges non-group nodes; two ports use a labeled-chip custom port type.
+
+### Changed
+
+- `ReactorFlowContextValue` now also carries `MinZoom` / `MaxZoom` so composable chrome (e.g. the mini-map) can honor the surface's zoom limits.
+- `ReactorFlowPort` gains a `Type` parameter (default `"default"`) selecting a `PortTypes` renderer; `ReactorFlowProps` gains `PortTypes` and `ReactorFlowMiniMapOptions` gains `NodeScale`. All are optional trailing parameters, so existing call sites are unaffected.
+
 ## [0.3.0-preview.1] - 2026-07-02
 
 Closes the gap to React Flow's editor surface.

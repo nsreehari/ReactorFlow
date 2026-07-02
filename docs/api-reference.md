@@ -21,6 +21,7 @@
 | `OnConnect` | `Action<ReactorFlowConnection>?` | Fires on a completed drag-connect. |
 | `IsValidConnection` | `Func<ReactorFlowConnection, bool>?` | Return `false` to veto a connection. |
 | `EdgeTypes` | `IReadOnlyDictionary<string, Func<ReactorFlowEdgeContext, Element>>?` | `type -> renderer` registry for custom edges. |
+| `PortTypes` | `IReadOnlyDictionary<string, Func<ReactorFlowPortContext, Element>>?` | `type -> renderer` registry for custom port content; keyed by `ReactorFlowPort.Type`. |
 | `OnReconnect` | `Action<string, ReactorFlowConnection>?` | Edge id + new connection when an endpoint is dragged. |
 | `Background` | `Element?` | Bottom, world-tracking layer. |
 | `Overlays` | `IReadOnlyList<Element>?` | Screen-space, corner-anchored layer. |
@@ -47,6 +48,23 @@ CornerRadius = 0, Data = null, MarkerStart = None, MarkerEnd = Arrow, Type = "de
 Passed to a custom edge renderer (`EdgeTypes` value):
 `Edge, SourceX, SourceY, SourceSide, TargetX, TargetY, TargetSide, Selected, Theme`, plus
 `Id => Edge.Id` and `Center` (midpoint of the two endpoints).
+
+## `ReactorFlowPort`
+
+`Id, Position, Alignment = 0.5, Hidden = false, Connectable = true, Data = null, Links = null,
+Type = "default"`
+
+`Type` keys into `ReactorFlowProps.PortTypes` for a custom renderer; when it resolves, that content is
+drawn centered on the handle's anchor point instead of the default dot. `Alignment` (0..1) slides the
+handle along its side.
+
+## `ReactorFlowPortContext`
+
+Passed to a custom port renderer (`PortTypes` value):
+`Node, Port, Side, LocalX, LocalY, Connectable`, plus `Id => Port.Id` and `Data => Port.Data`. The
+returned element is drawn centered on the node-local anchor (`LocalX`, `LocalY`) for any side or
+alignment, so the custom chip and the edge endpoint always coincide; a pointer press still starts a
+drag-to-connect when `Connectable` is true.
 
 ## `ReactorFlowOptions`
 
@@ -102,6 +120,21 @@ Passed to a custom edge renderer (`EdgeTypes` value):
 
 `Background`, `MiniMap`, `Controls`, `Panel`, `Handle`, `NodeToolbar`, `NodeResizer`.
 
+### `ReactorFlowMiniMapOptions`
+
+Passed to `ReactorFlow.MiniMap(ReactorFlowMiniMapOptions)`. The parameterless `MiniMap(corner, width, margin)` overload keeps the static overview; these flags all default off.
+
+| Member | Type | Purpose |
+| --- | --- | --- |
+| `Corner` / `Width` / `Margin` | `ReactorFlowCorner` / `double` / `double` | Anchor corner, frame width, and outer margin. |
+| `Pannable` | `bool` | Drag the map to recenter the surface on the cursor point (React Flow's `pannable`). |
+| `Zoomable` | `bool` | Wheel over the map zooms the surface about its center, clamped to `MinZoom` / `MaxZoom` (`zoomable`). |
+| `NodesDraggable` | `bool` | Community extension: drag nodes from the map, emitting the normal `PositionChange` stream. |
+| `NodeColor` / `NodeStrokeColor` | `Func<ReactorFlowNode, Color>?` | Per-node fill / stroke tint (React Flow's `nodeColor` / `nodeStrokeColor`). |
+| `NodeStrokeWidth` / `NodeBorderRadius` | `double` | Node-rect stroke width and corner radius. |
+| `NodeScale` | `Func<ReactorFlowNode, double>?` | Scales each node rect about its center to emphasize nodes in the overview; `null` = true scaled size. |
+| `MaskColor` | `Color?` | When set, draws React Flow's dim off-screen mask instead of the accent viewport box. |
+
 ## Hooks — `ReactorFlowHooks`
 
 | Hook | Purpose |
@@ -113,4 +146,4 @@ A `ReactorFlowPort` can declare outgoing `Links` (`ReactorFlowPortLink(target, t
 ## Context — `ReactorFlowContext.Current`
 
 `ReactorFlowContextValue(IsDark, Viewport, PaneSize, Nodes, Theme, SetViewport, ZoomIn, ZoomOut,
-FitView, ReportNodesChange)` — read with `UseContext(ReactorFlowContext.Current)`.
+FitView, ReportNodesChange, MinZoom, MaxZoom)` — read with `UseContext(ReactorFlowContext.Current)`.

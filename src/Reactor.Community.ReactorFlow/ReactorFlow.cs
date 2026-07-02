@@ -229,7 +229,9 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
             () => DoZoom(options.ZoomStep),
             () => DoZoom(1 / options.ZoomStep),
             DoFitView,
-            changes => Props.OnNodesChange?.Invoke(changes));
+            changes => Props.OnNodesChange?.Invoke(changes),
+            options.MinZoom,
+            options.MaxZoom);
 
         Func<ReactorFlowNodeContext, Element> defaultRenderer = DefaultNodeRenderer(options, theme);
 
@@ -404,6 +406,45 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
         Element BuildPortHandle(FlowBox box, ReactorFlowPort port)
         {
             (double lx, double ly) = PortLocalPoint(box.Node, port);
+            bool canConnect = port.Connectable && Props.OnConnect is not null;
+            string key = $"rf-port-{box.Node.Id}-{port.Id}";
+
+            void StartConnect(object sender, PointerRoutedEventArgs args)
+            {
+                Point screen = args.GetCurrentPoint(null).Position;
+                double wx = box.X + lx;
+                double wy = box.Y + ly;
+                connectingRef.Current = new ConnectStart(box.Node.Id, port.Id, port.Position, wx, wy, screen.X, screen.Y);
+                setPending(new PendingConnection(wx, wy, port.Position, wx, wy));
+                Props.OnConnectStart?.Invoke(box.Node.Id, port.Id);
+                args.Handled = true;
+            }
+
+            Func<ReactorFlowPortContext, Element>? portRenderer = null;
+            Props.PortTypes?.TryGetValue(port.Type, out portRenderer);
+
+            if (portRenderer is not null)
+            {
+                var portCtx = new ReactorFlowPortContext(box.Node, port, port.Position, lx, ly, canConnect);
+                Element content = portRenderer(portCtx)
+                    .HAlign(HorizontalAlignment.Center)
+                    .VAlign(VerticalAlignment.Center);
+                if (canConnect)
+                {
+                    content = content.OnPointerPressed(StartConnect);
+                }
+
+                // Host a node-sized transparent cell centered on the anchor so arbitrary-size custom
+                // content is centered on the port point without measuring it: the edge endpoint and
+                // the chip center coincide by construction. The host has no background, so it stays
+                // hit-transparent and never blocks the node body.
+                return Grid(new[] { GridSize.Star() }, new[] { GridSize.Star() }, content)
+                    .Width(box.Node.Width)
+                    .Height(box.Node.Height)
+                    .Canvas(lx - (box.Node.Width / 2), ly - (box.Node.Height / 2))
+                    .WithKey(key);
+            }
+
             double s = options.PortHandleSize;
             Element dot = Ellipse()
                 .Width(s)
@@ -412,24 +453,14 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
                 .WithBorder(new SolidColorBrush(theme.Surface), 2)
                 .Canvas(lx - (s / 2), ly - (s / 2));
 
-            bool canConnect = port.Connectable && Props.OnConnect is not null;
             if (!canConnect)
             {
-                return dot.WithKey($"rf-port-{box.Node.Id}-{port.Id}");
+                return dot.WithKey(key);
             }
 
             return dot
-                .OnPointerPressed((sender, args) =>
-                {
-                    Point screen = args.GetCurrentPoint(null).Position;
-                    double wx = box.X + lx;
-                    double wy = box.Y + ly;
-                    connectingRef.Current = new ConnectStart(box.Node.Id, port.Id, port.Position, wx, wy, screen.X, screen.Y);
-                    setPending(new PendingConnection(wx, wy, port.Position, wx, wy));
-                    Props.OnConnectStart?.Invoke(box.Node.Id, port.Id);
-                    args.Handled = true;
-                })
-                .WithKey($"rf-port-{box.Node.Id}-{port.Id}");
+                .OnPointerPressed(StartConnect)
+                .WithKey(key);
         }
 
         Element BuildNode(FlowBox box)
@@ -951,7 +982,17 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
 
     /// <summary>An opt-in mini-map overview. Place it in <see cref="ReactorFlowProps.Overlays"/>.</summary>
     public static Element MiniMap(ReactorFlowCorner corner = ReactorFlowCorner.BottomRight, double width = 200, double margin = 16)
-        => Component<ReactorFlowMiniMap, ReactorFlowMiniMapProps>(new ReactorFlowMiniMapProps(corner, width, margin));
+        => Component<ReactorFlowMiniMap, ReactorFlowMiniMapOptions>(new ReactorFlowMiniMapOptions(corner, width, margin));
+
+    /// <summary>
+    /// The opt-in mini-map overview, configured through <see cref="ReactorFlowMiniMapOptions"/>.
+    /// Enable <see cref="ReactorFlowMiniMapOptions.Pannable"/> / <see cref="ReactorFlowMiniMapOptions.Zoomable"/>
+    /// for React-Flow-style interaction, opt into <see cref="ReactorFlowMiniMapOptions.NodesDraggable"/>
+    /// to drag nodes from the map, or supply <see cref="ReactorFlowMiniMapOptions.NodeColor"/> /
+    /// <see cref="ReactorFlowMiniMapOptions.MaskColor"/> to restyle it.
+    /// </summary>
+    public static Element MiniMap(ReactorFlowMiniMapOptions options)
+        => Component<ReactorFlowMiniMap, ReactorFlowMiniMapOptions>(options);
 
     /// <summary>Opt-in zoom / fit-view controls. Place it in <see cref="ReactorFlowProps.Overlays"/>.</summary>
     public static Element Controls(
@@ -1333,7 +1374,7 @@ public sealed class ReactorFlow : Component<ReactorFlowProps>
                 .CornerRadius(options.NodeCornerRadius);
         };
 
-    private static (double X, double Y) PortLocalPoint(ReactorFlowNode node, ReactorFlowPort port) => port.Position switch
+    internal static (double X, double Y) PortLocalPoint(ReactorFlowNode node, ReactorFlowPort port) => port.Position switch
     {
         ReactorFlowPosition.Top => (node.Width * port.Alignment, 0),
         ReactorFlowPosition.Bottom => (node.Width * port.Alignment, node.Height),

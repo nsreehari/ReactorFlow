@@ -176,11 +176,26 @@ internal sealed class EditorBoard : Component
                     offsetY: -14)),
         };
 
+        // A custom port type: ReactorFlow centers this chip on the port's anchor point, so the chip
+        // and the edge endpoint always coincide, and a pointer press still starts a drag-to-connect.
+        var portTypes = new Dictionary<string, Func<ReactorFlowPortContext, Element>>
+        {
+            ["labeled"] = ctx => Border(
+                    TextBlock(ctx.Data?.ToString() ?? ctx.Id)
+                        .FontSize(10)
+                        .Foreground(new SolidColorBrush(Colors.White))
+                        .Margin(8, 2))
+                .Background(new SolidColorBrush(ctx.Connectable ? Indigo : Color.FromArgb(255, 120, 130, 150)))
+                .WithBorder(new SolidColorBrush(Color.FromArgb(230, 18, 20, 28)), 1)
+                .CornerRadius(9),
+        };
+
         return Component<ReactorFlow, ReactorFlowProps>(new ReactorFlowProps(
             Nodes: nodes,
             Edges: edges,
             NodeTypes: nodeTypes,
             EdgeTypes: edgeTypes,
+            PortTypes: portTypes,
             OnNodesChange: changes => setNodes(ReactorFlow.ApplyNodeChanges(changes, nodes)),
             OnEdgesChange: changes => setEdges(ReactorFlow.ApplyEdgeChanges(changes, edges)),
             OnConnect: connection => setEdges(AddEdge(edges, connection)),
@@ -200,11 +215,26 @@ internal sealed class EditorBoard : Component
             Background: ReactorFlow.Background(ReactorFlowBackgroundVariant.Dots, gap: 26),
             Overlays: new[]
             {
-                ReactorFlow.MiniMap(ReactorFlowCorner.BottomRight),
+                ReactorFlow.MiniMap(new ReactorFlowMiniMapOptions(
+                    ReactorFlowCorner.BottomRight,
+                    Pannable: true,
+                    Zoomable: true,
+                    NodesDraggable: true,
+                    NodeColor: MiniMapTint,
+                    NodeScale: n => n.Type == "group" ? 1.0 : 1.35)),
                 ReactorFlow.Controls(ReactorFlowCorner.BottomLeft),
                 ReactorFlow.Panel(ReactorFlowCorner.TopLeft, HeaderPanel(status)),
             }));
     }
+
+    // Tints each mini-map node rect by node type so the overview reads like the board itself.
+    private static Color MiniMapTint(ReactorFlowNode node) => node.Type switch
+    {
+        "input" => Indigo,
+        "output" => Rose,
+        "stats" => Teal,
+        _ => Color.FromArgb(255, 120, 130, 150),
+    };
 
     internal static Element NodeCard(ReactorFlowNodeContext ctx, Color accent)
         => Border(
@@ -282,12 +312,12 @@ internal sealed class EditorBoard : Component
     private static IReadOnlyList<ReactorFlowNode> SeedNodes() => new List<ReactorFlowNode>
     {
         new("input", 90, 250, 180, 78, Type: "input", Data: "Input source",
-            Ports: new[] { Port("out", ReactorFlowPosition.Right), Port("aux", ReactorFlowPosition.Bottom) }),
+            Ports: new[] { new ReactorFlowPort("out", ReactorFlowPosition.Right, Type: "labeled", Data: "source"), Port("aux", ReactorFlowPosition.Bottom) }),
         new("counter", 380, 130, 200, 104, Type: "counter", Data: "Interactive",
             Ports: new[]
             {
                 Port("in", ReactorFlowPosition.Left),
-                Port("out", ReactorFlowPosition.Right),
+                new ReactorFlowPort("out", ReactorFlowPosition.Right, Type: "labeled", Data: "sum"),
                 Port("top", ReactorFlowPosition.Top),
             }),
         new("stats", 380, 360, 180, 78, Type: "stats", Data: "Stats panel",
